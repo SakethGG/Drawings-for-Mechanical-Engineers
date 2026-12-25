@@ -134,6 +134,7 @@ drawings of such parts do [J]. The checker reports it as `limited-dimension` and
 
 - Parts move apart along the axis on which they are assembled, in assembly order, with thin phantom lines [S, I]. Parts that
   share screws move along those screws.
+- Thin rings such as washers and bearings move by about their own width, so that they do not stay hidden behind their neighbour.
 - More than 70 parts: subassemblies move as one, and each subassembly that hides items gets its own exploded sheet.
 - An item that stays hidden behind others gets one more view from another side, such as `SEEN FROM BELOW`. Check: balloons.
 - Every item has one balloon, and every balloon has a row. Check: balloons, parts-list.

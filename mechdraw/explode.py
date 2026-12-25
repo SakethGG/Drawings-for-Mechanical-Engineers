@@ -144,12 +144,16 @@ def plan(bodies):
     off = np.zeros((N, 3))
     legs = []
     placed = [core]
-    gap = diag * 0.055
+    close = diag * 0.055
     dist = {}
     for i, d, par in reversed(order):
         base = off[par].copy()
         ax, sg = d // 2, 1 if d % 2 == 0 else -1
         t = dist.get((keys[i], d, tuple(np.round(base, 3))), 0.0)
+        wide = max(hi[i, k] - lo[i, k] for k in range(3) if k != ax)
+        gap = close                                      # a washer would stay hidden behind its plate: it moves by its own width
+        if hi[i, ax] - lo[i, ax] < 0.25 * wide:
+            gap = min(max(close, 0.9 * wide), 2.2 * close)
         for _ in range(60):
             o = base + DIRV[d] * t
             l, h = lo[i] + o, hi[i] + o

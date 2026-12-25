@@ -74,6 +74,13 @@ def test_exploded_parts_leave_along_their_axes_and_stay_clear(unit):
             assert np.argmax(np.abs(leg)) == axis[i]                               # a screw comes out along its thread
 
 
+def test_a_washer_moves_by_about_its_own_width():
+    """One share of the assembly size for all parts left washers and bearings behind the plate they sit on."""
+    plate, washer = cut(box(200, 100, 20), cyl(9, 20, (100, 50, 0))), cut(cyl(30, 3, (100, 50, 20)), cyl(9, 3, (100, 50, 20)))
+    off, _ = explode.plan([(*raster.mesh(s)[:2], k, None) for k, s in (("P", plate), ("W", washer))])
+    assert not off[0].any() and off[1][2] >= 0.8 * 30
+
+
 def test_a_mesh_keeps_the_size_of_its_part(unit):
     p = next(p for p in unit.parts if p.name == "SHAFT")
     v, t = raster.mesh(p.shape)
