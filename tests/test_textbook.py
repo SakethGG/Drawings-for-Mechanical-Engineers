@@ -7,6 +7,7 @@ import solids as S
 from mechdraw.features import analyse
 from mechdraw.projection import FRAMES, LineString, cut_and_project
 from mechdraw.qa import check_sheet
+from mechdraw.standards import usable_scales
 
 
 def drawn(shape, **opts):
@@ -49,3 +50,9 @@ def test_a_cut_through_a_point_of_contact_is_still_hatched():
     s = S.cut(S.box(60, 40, 40), S.cyl(20, 40, (20, 20, 0)), S.cyl(20, 40, (40, 20, 0)))
     _, cut, _ = cut_and_project(s, 1, 20.0, FRAMES["top"])
     assert cut is not None and cut.area == pytest.approx(20 * 40, rel=0.02)
+
+
+def test_iso_sheets_keep_to_the_recommended_scales():
+    iso = usable_scales("ISO")
+    assert {1, 2, 5, 10, 0.5, 0.2, 0.1} <= {round(s, 6) for s in iso}
+    assert not {3, 0.75, 8} & {round(s, 6) for s in iso}

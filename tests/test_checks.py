@@ -105,6 +105,12 @@ def test_a_line_across_a_cut_face(cut_sheet):
     assert "line-in-section" in found(sheet, cut_sheet[1])
 
 
+@pytest.mark.parametrize("scale", [0.75, 1 / 3])
+def test_a_scale_that_is_not_recommended(sheet, good, scale):
+    sheet.scale = scale
+    assert "standard-scale" in {f["rule"] for f in check_sheet(sheet, good[1])}
+
+
 def test_an_arrow_meets_the_part_of_a_circle_that_is_drawn():
     corners = [(0, 0), (100, 0), (100, 60), (0, 60), (0, 0)]
     half = Curve("arc", c=(85, 30), r=10, a0=100, a1=260)                 # the near side of this circle merges into the part

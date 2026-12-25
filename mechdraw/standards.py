@@ -17,6 +17,17 @@ SCALES = [50, 20, 10, 5, 4, 3, 2, 1, 1 / 2, 1 / 2.5, 1 / 3, 1 / 4, 1 / 5, 1 / 8,
           1 / 50, 1 / 100, 1 / 200, 1 / 500]
 
 
+# The scales that ISO 5455 and SP 46 recommend. The others in SCALES are for the exceptional case only.
+PREFERRED = [s for s in SCALES if round(max(s, 1 / s), 6) in (1, 2, 5, 10, 20, 50, 100, 200, 500)]
+
+
+def usable_scales(standard="ISO"):
+    """Scales to try, large to small. An intermediate one stays only when the next recommended one is much smaller."""
+    if standard != "ISO":
+        return list(SCALES)
+    return [s for s in SCALES if s in PREFERRED or max(p for p in PREFERRED if p < s) < 0.59 * s]
+
+
 def scale_text(s):
     return f"{s:g}:1" if s >= 1 else f"1:{round(1 / s, 2):g}"
 

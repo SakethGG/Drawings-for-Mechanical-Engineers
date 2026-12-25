@@ -15,7 +15,7 @@ from .layout import arrange, centre, commit, free_spot, translate
 from .orient import orient
 from .projection import DIRS, FRAMES, clip_circle, hlr_task, project, section
 from .jobs import run_many
-from .standards import ANSI_SERIES, ISO_SERIES, SCALES, SHEETS, mass_text, parse_scale, scale_text
+from .standards import ANSI_SERIES, ISO_SERIES, SHEETS, mass_text, parse_scale, scale_text, usable_scales
 from .view import View, fmt
 
 base = lambda v: v.split("#")[0]              # "right#0" is a cut across a shaft, seen like the right view
@@ -1342,7 +1342,7 @@ def iso_picture(shape, color, frame, px_target=900):
 
 class PartSheet:
     def __init__(self, part, opts, threads=None, up="z", fits=None):
-        self.part, self.opts = part, opts
+        self.part, self.opts, self.scales = part, opts, usable_scales(opts.standard)
         self.plan = p = PartPlan(part, opts, threads, up, fits)
         sh = p.shape
         plain = [v for v in p.views if v not in p.sections]
@@ -1423,7 +1423,7 @@ class PartSheet:
             if src is None:
                 continue
             want = parse_scale(q["scale"]) if q.get("scale") else None
-            ks = want or next((s for s in SCALES if s > scale * 1.4 and 2 * q["r"] * s <= (52 if h < 3 else 70)), None)
+            ks = want or next((s for s in self.scales if s > scale * 1.4 and 2 * q["r"] * s <= (52 if h < 3 else 70)), None)
             if not ks:
                 continue
             L = next(letters)
@@ -1625,7 +1625,7 @@ class PartSheet:
             if self.iso:
                 b = self.iso.bounds()
                 bw, bh = b[2] - b[0], b[3] - b[1]
-                for s in [s for s in SCALES if s <= scale * 1.01]:
+                for s in [s for s in self.scales if s <= scale * 1.01]:
                     if max(bw, bh) * s < 22 and s < scale * 0.99:
                         break
                     if bw * s > 0.33 * (x1 - x0) or bh * s > 0.36 * (y1 - y0):
@@ -1691,7 +1691,7 @@ class PartSheet:
             col = S[1] + (S[2] if {"top", "bottom"} & set(self.plan.views) else 0)
             row = S[0] + (S[2] if {"left", "right"} & set(self.plan.views) else 0)
             top = next((s for s in (10, 20) if max(S) * s >= 40), 50)      # beyond 10:1 only for tiny parts
-            fits = [s for s in SCALES if s <= top and S[0] * s <= W * 0.5 and S[1] * s <= H * 0.55 and
+            fits = [s for s in self.scales if s <= top and S[0] * s <= W * 0.5 and S[1] * s <= H * 0.55 and
                     row * s <= W - 60 and col * s <= H - 50]
             legible = [s for s in fits if max(S) * s >= 0.11 * W] or fits[:3]
             comfy = min(1.0, 150 / max(S))               # a sheet that forces a much smaller scale is too small
@@ -1712,7 +1712,7 @@ class PartSheet:
                 return best[1]
         if best:
             return best[1]
-        for s in ([fixed] if fixed else []) + SCALES:
+        for s in ([fixed] if fixed else []) + self.scales:
             for density in (0.4, 0.15):
                 sh = self.attempt(sizes[-1], s, sheet_no, sheets, density, strict=False)
                 if sh:

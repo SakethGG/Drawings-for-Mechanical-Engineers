@@ -12,7 +12,7 @@ from collections import Counter
 import numpy as np
 
 from .canvas import Arc, Line, Poly, Text, bounds, supported
-from .standards import SCALES
+from .standards import SCALES, usable_scales
 from .view import _crosses, _hits, rects_hit, segs_cross
 
 
@@ -101,6 +101,9 @@ def check_sheet(sh, opts):
                 add("error", "block-overlap", f"{n} overlaps {m}")
     if not any(abs(sh.scale - s) < 1e-6 for s in SCALES):
         add("warning", "standard-scale", f"scale {sh.scale:g} is not a standard scale")
+    elif not any(abs(sh.scale - s) < 1e-6 for s in usable_scales(opts.standard)) and opts.scale == "auto" and \
+            not ((opts.parts.get(sh.meta.get("part")) or {}).get("plan") or {}).get("scale"):
+        add("warning", "standard-scale", f"scale {sh.scale:g} is standard, but not one of the recommended ones")
     vs = {v["name"]: v for v in sh.views}
     f = vs.get("front")
     if f:

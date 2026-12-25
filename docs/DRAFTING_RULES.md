@@ -13,7 +13,7 @@ to read it.**
 | --- | --- | --- |
 | Standard sheets with border, zones and centring marks | ISO A4 to A0, ANSI A to E. ISO zones count from the top left, ASME from the bottom right | inside-frame |
 | Title block bottom right, parts list stacked on top of it, revision table top right, notes in a free corner: bottom left for ISO, top left for ASME [N, G, S] | `frame.py`, `layout.py` | block-overlap |
-| Standard scales only | 50:1 … 1:500 from `standards.SCALES`. The largest scale that fits and passes the checks wins. More than 10:1 only for parts smaller than 4 mm | standard-scale |
+| Standard scales only [B, I46] | ISO sheets use the recommended series 1, 2, 5, 10, 20, 50 both ways (`standards.usable_scales`). 4:1, 1:2.5 and 1:25 step in only where the next recommended scale would be much smaller. The largest scale that fits and passes the checks wins. More than 10:1 only for parts smaller than 4 mm | standard-scale |
 | Two line widths, about 2:1 [M] | Outlines 0.5 mm, everything else 0.18 to 0.25 mm. One step wider on A1 and larger | eye |
 | Text can be read on the print [N] | Capital height 2.5 mm on A4, 3 mm on A3, 3.5 mm on larger sheets | text-height |
 | One letter means one thing per sheet [N] | Views and details carry on after the datum letters. I, O, Q, S, X and Z are never used | datums |

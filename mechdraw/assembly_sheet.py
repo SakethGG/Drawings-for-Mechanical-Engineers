@@ -19,7 +19,7 @@ from .layout import arrange, centre, commit, free_spot, translate
 from .loader import bbox
 from .projection import FRAMES, placed, project, shifted
 from .scene import scene, section_scene
-from .standards import SCALES, density, parse_scale
+from .standards import density, parse_scale, usable_scales
 from .view import View
 
 HATCH = [(45, 3.0), (135, 3.0), (45, 1.8), (135, 1.8), (30, 2.4), (150, 2.4), (60, 2.4), (120, 2.4), (45, 4.2), (135, 4.2)]
@@ -239,7 +239,7 @@ class AsmSheets:
         fixed = parse_scale(o.scale)
         axes, it = self._axes(), Interfaces(self)
         mount, shafts = it.mounting([v for v in self.ga_views if v != "front" or self.at is None]), it.shafts()
-        for s in ([fixed] if fixed else []) + [x for x in SCALES if x <= 10]:
+        for s in ([fixed] if fixed else []) + [x for x in usable_scales(o.standard) if x <= 10]:
             sh, tb, area = self._open(size, s, no, total)
             taken = [tb]
             if with_bom:
@@ -302,7 +302,7 @@ class AsmSheets:
                     q = self.iso.bounds()
                     bw, bh = q[2] - q[0], q[3] - q[1]
                     m = 32 if with_bom else 2                    # room for balloons
-                    for s2 in [x for x in SCALES if x <= s * 1.01]:
+                    for s2 in [x for x in usable_scales(o.standard) if x <= s * 1.01]:
                         if max(bw, bh) * s2 < 30:
                             break
                         p = free_spot(bw * s2 + m, bh * s2 + m + h * 1.3 + 4, area, occ, (1, 1))
@@ -560,7 +560,7 @@ class AsmSheets:
         sh, tb, area = self._open(size, 1, no, total, title)
         own = (len(rows) + 1) * rh > sh.frame[3] - tb[3] - 30
         b = ex.proj.bounds()
-        for s in [x for x in SCALES if x <= 5]:
+        for s in [x for x in usable_scales(o.standard) if x <= 5]:
             if (b[2] - b[0]) * s > area[2] - area[0] - 20 or (b[3] - b[1]) * s > area[3] - area[1] - 20:
                 continue
             sh, tb, area = self._open(size, s, no, total, title)
