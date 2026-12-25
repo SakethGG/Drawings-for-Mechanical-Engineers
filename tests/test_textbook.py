@@ -20,9 +20,23 @@ def sizes(sheet, view=None):
     return {(d["axis"], round(d["value"], 2)) for d in sheet.dims if view in (None, d["view"])}
 
 
+def linear(sheet):
+    return sorted(round(d["value"], 2) for d in sheet.dims if d["kind"] == "linear")
+
+
+@pytest.fixture(scope="module")
+def flange():
+    return drawn(S.diamond_flange())
+
+
 @pytest.fixture(scope="module")
 def hub():
     return drawn(S.hub())
+
+
+@pytest.fixture(scope="module")
+def ears():
+    return drawn(S.three_ears())
 
 
 @pytest.fixture(scope="module")
@@ -31,8 +45,39 @@ def block():
 
 
 @pytest.fixture(scope="module")
+def bracket():
+    return drawn(S.inclined_bracket())
+
+
+@pytest.fixture(scope="module")
 def key():
     return drawn(S.keyed_shaft())
+
+
+# ---- outlines of arcs and tangent lines
+def test_tangent_points_get_no_size(flange):
+    sheet, *_ = flange
+    assert {"2X R17", "Ø64", "2X Ø14 THRU"} <= set(S.words(sheet, "dim"))
+    assert linear(sheet) == [14, 22, 33, 96, 130]              # and nothing for the ends of the four tangent lines
+    assert not sheet.meta["no_size"]
+
+
+def test_an_overall_size_that_follows_from_radii_is_for_reference(flange):
+    words = S.words(flange[0], "dim")
+    assert "(130)" in words and "(64)" not in words            # the diameter says the same
+
+
+def test_a_section_replaces_the_elevation_it_repeats(flange):
+    sheet, plan, _ = flange
+    assert len(plan.views) == 2 and len(plan.sections) == 1
+    assert "Ø6 THRU" in S.words(sheet, "dim")                  # the cross hole is seen in the section
+
+
+def test_ears_are_placed_by_a_pitch_circle(ears):
+    sheet, *_ = ears
+    words = S.words(sheet, "dim")
+    assert "6X Ø12 THRU" in words and "3 PLACES EQ SP ON Ø90 PCD" in words
+    assert linear(sheet) == [8, 44, 60, 92.5, 102.94] and {"(92.5)", "(102.94)"} <= set(words)      # no coordinates of ears or corners
 
 
 # ---- turned parts
@@ -79,6 +124,18 @@ def test_a_screw_hole_in_the_middle_is_not_a_main_bore():
     s = S.cut(s, S.cyl(6.6, 10, (0, 25, 40), "x"))
     _, plan, _ = drawn(s)
     assert not plan.datum_round                                 # its sizes start at a face
+
+
+def test_a_sloping_plate_gets_its_angle_and_an_auxiliary_view(bracket):
+    sheet, plan, _ = bracket
+    assert len(plan.tilts) == 1 and any(v["label"].startswith("VIEW ") for v in sheet.views)
+    assert "35°" in S.words(sheet, "dim") and "Ø20 THRU" in S.words(sheet, "dim") and "2X Ø6.6 THRU" in S.words(sheet, "dim")
+    assert 12 in {round(d["value"], 2) for d in sheet.dims if d["axis"] == "aligned"}                    # the thickness, square to the slope
+
+
+def test_the_auxiliary_view_can_be_switched_off():
+    _, plan, _ = S.draw(S.inclined_bracket(), parts={"P001": {"plan": {"auxiliary": False}}})
+    assert not plan.tilts
 
 
 # ---- holes

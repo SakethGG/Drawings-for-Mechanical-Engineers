@@ -16,7 +16,7 @@ that machinist and author tarkka published with the
 | 1 | Is it the right projection method, and does the symbol in the title block agree? | Code |
 | 2 | Are hidden lines shown where they help and left out where they clutter? | You |
 | 3 | Are tangent edges off, unless they make the shape clearer? | Code |
-| 4 | Does every feature appear in true size in at least one view? | You |
+| 4 | Does every feature appear in true size in at least one view? A sloping portion needs an auxiliary view | You |
 | 5 | Does every feature have a size **and** a location? The list `no_size` in `manifest.json` names those that have none | Code, then you |
 | 6 | Is the part fully defined without a dimension that is given twice? | Code, then you |
 | 7 | Is nothing dimensioned to a hidden line? | Code |

@@ -180,10 +180,28 @@ def ring(n, pcd, start=0.0):
     return [(pcd / 2 * math.cos(math.radians(start + 360 * i / n)), pcd / 2 * math.sin(math.radians(start + 360 * i / n))) for i in range(n)]
 
 
+def diamond_flange():
+    """Two R17 ends 96 apart, joined to a Ø64 hub by tangent lines. One cross hole through the wall of the hub."""
+    c = (32 - 17) / 48
+    n = math.sqrt(1 - c * c)
+    half = [(32 * c, 32 * n), (48 + 17 * c, 17 * n), (48 + 17 * c, -17 * n), (32 * c, -32 * n)]
+    s = fuse(prism(half + [(-x, -y) for x, y in half], 14, 19), *(cyl(d, 14, (x, 0, 19)) for d, x in ((64, 0), (34, 48), (34, -48))), cyl(64, 19))
+    return cut(s, cyl(41, 33), cyl(14, 14, (48, 0, 19)), cyl(14, 14, (-48, 0, 19)), cyl(6, 40, (0, -40, 11), "y"))
+
+
 def hub():
     """Flange Ø140 x 19 with a hub Ø70, a Ø38 bore, a fillet of 3 between them and four holes on Ø108."""
     s = rounded(fuse(cyl(140, 19, axis="x"), cyl(70, 54, axis="x")), 3, lambda p: abs(p[0] - 19) < 1e-6 and abs(math.hypot(p[1], p[2]) - 35) < 1e-3)
     return cut(s, cyl(38, 54, axis="x"), *(cyl(13, 19, (0, y, z), "x") for y, z in ring(4, 108)))
+
+
+def three_ears():
+    """A bush Ø70 with two flanges of three ears, each with a Ø12 hole on a pitch circle of 90."""
+    s = cyl(70, 60)
+    for z in (0, 52):
+        for i, (x, y) in enumerate(ring(3, 90, 90)):
+            s = fuse(s, cyl(25, 8, (x, y, z)), tilted(box(45, 25, 8, (0, -12.5, z)), (0, 0, 0), (0, 0, 1), 90 + 120 * i))
+    return cut(s, cyl(48, 60), *(cyl(12, 60, (x, y, 0)) for x, y in ring(3, 90, 90)))
 
 
 def bearing_block():
@@ -191,6 +209,13 @@ def bearing_block():
     rib = lambda pts: moved(tilted(prism(pts, 12), (0, 0, 0), (1, 0, 0), 90), (0, 36, 0))
     s = fuse(box(150, 60, 15), box(60, 60, 45, (45, 0, 15)), cyl(60, 60, (75, 0, 60), "y"), rib([(24, 15), (46, 15), (46, 55)]), rib([(126, 15), (104, 15), (104, 55)]))
     return cut(s, cyl(32, 60, (75, 0, 60), "y"), cyl(12, 15, (12, 30, 0)), cyl(12, 15, (138, 30, 0)))
+
+
+def inclined_bracket():
+    """A plate with a second one, 70 x 50 x 12, that rises from its end at 35 degrees and carries a Ø20 bore and two holes."""
+    arm = cut(box(70, 50, 12), cyl(20, 12, (45, 25, 0)), cyl(6.6, 12, (62, 10, 0)), cyl(6.6, 12, (62, 40, 0)))
+    s = fuse(box(90, 50, 12), tilted(moved(arm, (84, 0, 0)), (90, 0, 6), (0, 1, 0), -35))
+    return cut(s, cyl(11, 12, (18, 12, 0)), cyl(11, 12, (18, 38, 0)))
 
 
 def keyed_shaft():

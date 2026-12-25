@@ -91,6 +91,7 @@ So when you change `front` or `up`, draw once, read the new `box`, and then set 
 | `datums` | `{"A": {"axis": "z", "at": 0}, "B": {"diameter": 62}}` | These surfaces carry the letters, instead of the ones chosen for you. A flat face is given by axis and position, a bore or boss by its diameter (with `axis` when several axes have that diameter). Dimensions start from the flat ones |
 | `origin` | `{"x": 0, "y": -20}` | The dimensions of this axis start here. The letters stay where they are |
 | `scale` | `"1:2"` | Fixed scale. The sheet gets an error when it does not fit |
+| `auxiliary` | `false` | No auxiliary view of a sloping portion. The slope is then given by the coordinates of its corners |
 | `details` | list | Enlarged views. `at` is `[right, up]` **in the coordinates of that view**, `radius` is the size of the circle in millimetres of the part, `scale` is optional |
 | `dims` | `{"x": [12.5, 40]}` | Dimensions that must be on the sheet: positions along an axis, as in `no_size`. The sheet reports it when no view shows an edge or a centre there |
 | `skip_dims` | `{"y": [3.2]}` | Positions that need no dimension |

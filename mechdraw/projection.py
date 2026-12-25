@@ -530,13 +530,21 @@ def clear_inside(pr, cut):
 
 def clip_circle(pr, c, r):
     """The part of a projection inside a circle, for detail views."""
-    disc = Polygon([(c[0] + r * math.cos(t), c[1] + r * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 97)[:-1]])
+    return clip(pr, Polygon([(c[0] + r * math.cos(t), c[1] + r * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 97)[:-1]]), False)
+
+
+def clip(pr, disc, whole=True):
+    """The part of a projection inside a region. whole: curves that lie inside stay the lines and arcs that they are."""
     out = Projection(frame=pr.frame, approx=pr.approx)
     for name in ("visible", "smooth", "hidden"):
         dst = getattr(out, name)
         for k in getattr(pr, name):
             pts = k.points(max(12, int(abs(k.a1 - k.a0)))) if k.kind == "arc" else k.pts
-            g = LineString(pts).intersection(disc)
+            g = LineString(pts)
+            if whole and disc.contains(g):
+                dst.append(k)
+                continue
+            g = g.intersection(disc)
             for q in getattr(g, "geoms", [g]):
                 if q.geom_type == "LineString" and q.length > 1e-6:
                     p = list(q.coords)

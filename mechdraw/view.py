@@ -6,6 +6,7 @@ axis stay aligned when the layout moves them.
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 from numba import njit
@@ -135,6 +136,7 @@ class View:
         self.dimlines = []                       # dimension lines proper: leaders keep off these
         self.rings = []                          # circles around the areas of detail views: text keeps off these
         self.marks = []                          # boxes around the arrows of cutting planes: leaders keep off these
+        self.slants, self.angles = [], []        # aligned and angular dimensions
         self.center_lines = []                   # (vertical?, position, low, high) of the axes that are drawn already
         self.near = None                         # for a view that is placed freely: (view, point there) it belongs to
         self._edges = None
@@ -325,6 +327,38 @@ class View:
         for side in (("top", "bottom") if vertical else ("left", "right")):
             self.reserve[side] = max(self.reserve[side], 5.0 + self.h * 1.4 + 1)
 
+    def sight(self, spots, n, letter):
+        """Arrow and letter of an auxiliary view: it points square at the sloping face, from where the reader stands. spots: points
+        on the face, n: the direction it looks. The arrow takes the place that is free of lines and sticks out least."""
+        L = math.hypot(*n)
+        nx, ny, hh, S, best = n[0] / L, n[1] / L, self.h * 1.4, chords(self.prims, ("VISIBLE", "CENTER", "CUTTING")), None
+        w = text_width(letter, hh)
+        x0, y0, x1, y1 = self.body
+        for i, p in enumerate(spots):
+            x, y = self.P(p)
+            for gap in (2.0, 5.0, 9.0):
+                for sg in (1, -1):
+                    tip, tail = (x + nx * gap, y + ny * gap), (x + nx * (gap + 11), y + ny * (gap + 11))
+                    c = (tail[0] - ny * sg * (1.5 + (w * abs(ny) + hh * abs(nx)) / 2) - nx * 3, tail[1] + nx * sg * (1.5 + (w * abs(ny) + hh * abs(nx)) / 2) - ny * 3)
+                    box = (c[0] - w / 2, c[1] - hh / 2, c[0] + w / 2, c[1] + hh / 2)
+                    all_ = (min(box[0], tip[0], tail[0]), min(box[1], tip[1], tail[1]), max(box[2], tip[0], tail[0]), max(box[3], tip[1], tail[1]))
+                    over = (max(0, x0 - all_[0]), max(0, y0 - all_[1]), max(0, all_[2] - x1), max(0, all_[3] - y1))
+                    cost = sum(over) + i * 0.5 + gap * 0.5 + self._clash(box, [(tip, tail)], S)
+                    for k, sides in enumerate((("left", "right"), ("bottom", "top"))):       # extension lines that will pass here
+                        for side, q in zip(sides, (over[k], over[k + 2])):
+                            at = [d["p"] for d in self.ords[side]] + [v for d in self.linear[side] for v in (d["a"], d["b"])] if q else []
+                            cost += 8 * sum(all_[1 - k] - 0.5 < v < all_[3 - k] + 0.5 for v in set(at))
+                    if best is None or cost < best[0]:
+                        best = (cost, tip, tail, c, all_, over)
+        _, tip, tail, c, all_, over = best
+        self.add_line(*tail, *tip)
+        self.prims.append(arrow(*tip, math.atan2(-ny, -nx), 3.6))
+        self.add_text(c[0], c[1] - hh / 2, letter, h=hh, role="section")
+        self.marks.append((all_[0] - 1, all_[1] - 1, all_[2] + 1, all_[3] + 1))
+        for side, q in zip(("left", "bottom", "right", "top"), over):
+            if q > 0:
+                self.reserve[side] = max(self.reserve[side], q)
+
     # ---------------------------------------------------------- dimensions
     def dim(self, side, a, b, ea, eb, value, prefix="", suffix="", axis="", ref=False, datum=None, origin=0, each=1):
         """Linear dimension. a, b: model coordinates along the side. ea, eb: where extension lines start.
@@ -502,6 +536,101 @@ class View:
                     continue
                 return k, c, (lo, hi), inside_
         return len(lanes) + 3, spots[0][2], (a, b), spots[0][3]
+
+    # ------------------------------------------- sloping features: aligned and angular dimensions
+    def aligned(self, p, q, value, prefix=""):
+        """The distance between two points of the view, along the line that joins them."""
+        self.slants.append((self.P(p), self.P(q), f"{prefix}{fmt(value, self.opts)}", value))
+
+    def angle(self, options, value):
+        """Angle between a sloping edge and the direction it leans away from. options: [(corner, degrees of the edge, degrees of
+        the other leg)]; the place that is freest is taken."""
+        self.angles.append(([(self.P(c), a, b) for c, a, b in options], value))
+
+    def _clash(self, box, segs, S):
+        """Cost of a text box and some lines at this place: texts, drawn lines and dimension lines that they would meet."""
+        pad = np.array([(box[0] - .5, box[1] - .5, box[2] + .5, box[3] + .5)])
+        A, B = np.array([s[0] for s in segs], float), np.array([s[1] for s in segs], float)
+        c = 80 * sum(rects_hit(box, t, 1.0) for t in self.texts) + 30 * int(_hits(S[:, :2], S[:, 2:], pad).sum())
+        c += 50 * sum(seg_hit_rect(a, b, t) for a, b in segs for t in self.texts)
+        return c + 4 * int(_crosses(A, B, S).sum())
+
+    def _finish_slants(self):
+        h = self.h
+        for p, q, t, value in self.slants:
+            L = math.dist(p, q)
+            if L < 1e-6:
+                continue
+            ux, uy = (q[0] - p[0]) / L, (q[1] - p[1]) / L
+            run, best, S = text_width(t, h), None, chords(self.prims, ("VISIBLE", "DIM", "HATCH"))
+            inside, arrows_in = run + 2 * ARROW + 0.8 <= L, L >= 2 * ARROW + 0.8
+            rot = math.degrees(math.atan2(uy, ux))
+            rot = (rot + 90) % 180 - 90                    # read from below or from the right
+            rot = 90.0 if rot <= -89.9 else rot
+            vx, vy = -math.sin(math.radians(rot)), math.cos(math.radians(rot))      # from the foot of the text to its head
+            for sg in (1, -1):
+                nx, ny = -uy * sg, ux * sg
+                for off in (DIM_FIRST, 14, 18, 24, 30, 37, 45):
+                    a, b = (p[0] + nx * off, p[1] + ny * off), (q[0] + nx * off, q[1] + ny * off)
+                    tail = 0 if arrows_in else ARROW + 2
+                    for end in ((0,) if inside else (1, -1)):
+                        reach = L / 2 + tail + 1 + run / 2 if end else 0
+                        m = ((a[0] + b[0]) / 2 + ux * end * reach, (a[1] + b[1]) / 2 + uy * end * reach)
+                        text = Text(m[0] + vx * .9, m[1] + vy * .9, t, h, "middle", rot, "dim")
+                        far = reach + run / 2 + 1 if end else L / 2
+                        c0, c1 = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+                        lo, hi = -(far if end < 0 else L / 2 + tail), (far if end > 0 else L / 2 + tail)
+                        line = ((c0 + ux * lo, c1 + uy * lo), (c0 + ux * hi, c1 + uy * hi))
+                        ext = [((e[0] + nx * EXT_GAP, e[1] + ny * EXT_GAP), (e[0] + nx * (off + EXT_PAST), e[1] + ny * (off + EXT_PAST))) for e in (p, q)]
+                        c = off * 0.5 + self._clash(bounds([text]), [line, *ext], S)
+                        if best is None or c < best[0]:
+                            best = (c, a, b, text, line, ext)
+            _, a, b, text, line, ext = best
+            for s in [line, *ext]:
+                self.add_line(*s[0], *s[1])
+            ang = math.atan2(uy, ux) + (0 if arrows_in else math.pi)
+            self.prims += [arrow(*a, ang + math.pi), arrow(*b, ang), text]
+            self.texts.append(bounds([text]))
+            self.dimlines.append((a, b))
+            self._record("aligned", value, t, "aligned")
+
+    def _finish_angles(self):
+        h = self.h
+        for options, value in self.angles:
+            t, best, S = f"{fmt(value, SimpleNamespace(units='mm', decimals=2))}°", None, chords(self.prims, ("VISIBLE", "DIM", "HATCH"))
+            w = text_width(t, h)
+            for (x, y), a, b in options:
+                turn = (b - a + 180) % 360 - 180           # the short way from the edge to the other leg
+                at = lambda deg, r: (x + r * math.cos(math.radians(deg)), y + r * math.sin(math.radians(deg)))
+                for r in (14, 18, 23, 29, 36, 44):
+                    arc = math.radians(abs(turn)) * r
+                    wide = arc >= 2 * ARROW + 1
+                    over = 0 if wide else math.degrees((ARROW + 3) / r)
+                    mid = a + turn / 2
+                    spots = [(at(mid, r + 1.2 + (w * abs(math.cos(math.radians(mid))) + h * abs(math.sin(math.radians(mid)))) / 2), 0)] if wide else []
+                    for sg, end in ((-1, a), (1, b)):      # no room between the legs: beside the arrow on either side
+                        e = end + math.copysign(1, turn) * sg * over
+                        spots.append((at(e + math.copysign(1, turn) * sg * math.degrees((max(w, h) / 2 + 1.5) / r), r), sg))
+                    legs = [(at(d, 0.8), at(d, r + EXT_PAST)) for d in (a, b)]
+                    for (cx, cy), sg in spots:
+                        box = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+                        n = max(3, int((abs(turn) + 2 * over) / 6))
+                        s0, s1 = a - math.copysign(over, turn), b + math.copysign(over, turn)
+                        s1 = s0 + turn + 2 * math.copysign(over, turn) if over else a + turn
+                        ring = [at(s0 + (s1 - s0) * i / n, r) for i in range(n + 1)]
+                        c = r * 0.3 + (3 if sg else 0) + self._clash(box, [*zip(ring, ring[1:]), legs[1]], S)
+                        if best is None or c < best[0]:
+                            best = (c, (x, y), a, a + turn, r, over, s0, s1, box, legs)
+            _, (x, y), a, b, r, over, s0, s1, box, legs = best
+            for leg in legs:                               # along the edge itself nothing shows, past its end it is the extension
+                self.add_line(*leg[0], *leg[1])
+            self.prims.append(Arc(x, y, r, min(s0, s1), max(s0, s1), "DIM"))
+            sg = math.copysign(1, b - a) * (-1 if over else 1)
+            for deg, way in ((a, -sg), (b, sg)):
+                e, lean = math.radians(deg), math.degrees(ARROW / 2 / r) * -way      # the arrow lies on the arc, not on its tangent
+                self.prims.append(arrow(x + r * math.cos(e), y + r * math.sin(e), math.radians(deg + 90 * way + lean)))
+            self.add_text((box[0] + box[2]) / 2, box[1], t)
+            self._record("°", value, t, "angle")
 
     # -------------------------------------------------------------- datums
     def _datum_symbol(self, p, d, letter, stem=2.5, test=False):
@@ -795,6 +924,8 @@ class View:
         for side in ("bottom", "top", "left", "right"):
             self._finish_side(side)
         self._finish_axes()
+        self._finish_slants()
+        self._finish_angles()
         self._finish_tags()
         self._finish_datums()
         self._finish_callouts()

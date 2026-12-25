@@ -173,6 +173,17 @@ def check_sheet(sh, opts):
                 add("error", "line-in-section", f"{plural(n, 'outline')} run across the hatching of {v['label'] or 'the ' + v['name'] + ' view'}")
     thin = segments(sh, ("DIM",))
     boxes = [(p, b) for p, b in note if p.role in ("dim", "tag")]
+    slant = [(p, b) for p, b in boxes if p.rot % 90]
+    boxes = [(p, b) for p, b in boxes if not p.rot % 90]
+    for p, _ in slant:                                   # text along a sloping dimension line: look at it square on
+        t = math.radians(p.rot)
+        turn = np.array([(math.cos(t), -math.sin(t)), (math.sin(t), math.cos(t))])
+        x0_, y0_, x1_, y1_ = bounds([Text(0, 0, p.s, p.h, p.anchor, 0, p.role)])
+        box = np.array([(x0_ + .3, y0_ + .45, x1_ - .3, y1_ - .3)])
+        for S, level, rule, say in ((geo, "error", "text-on-geometry", f"{p.s!r} sits on the outline of the part"),
+                                    (thin, "warning", "text-on-line", f"a thin line runs through {p.s!r}")):
+            if len(S) and _hits((S[:, :2] - (p.x, p.y)) @ turn, (S[:, 2:] - (p.x, p.y)) @ turn, box).any():
+                add(level, rule, say)
     if boxes:
         R = np.array([(b[0] + .3, b[1] + .45, b[2] - .3, b[3] - .3) if not p.rot else (b[0] + .3, b[1] + .3, b[2] - .45, b[3] - .3) for p, b in boxes])
         for k, n in enumerate(_hits(geo[:, :2], geo[:, 2:], R).sum(0)):

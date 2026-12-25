@@ -46,6 +46,7 @@ and the tests all call it.
 | `explode.py` | Finds the direction in which each part can leave and how far it must go |
 | `interface.py` | Reads from the assembly where it is bolted down and which shaft ends are free, for the reference sizes on the assembly drawing |
 | `part_sheet.py` | `PartPlan` decides, `Dims` dimensions, `PartSheet` tries scales until a sheet passes the checks |
+| `tilt.py` | Finds portions of a part that are inclined to the rest and describes them in a frame of their own, for auxiliary views |
 | `assembly_sheet.py` | General arrangement, exploded sheets, parts list |
 | `view.py` | One view with everything written on it. Collision handling is here |
 | `layout.py` | Projection grid, centring, search for free places |

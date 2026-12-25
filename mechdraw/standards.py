@@ -58,7 +58,7 @@ LAYERS = {
 
 
 PART_KEYS = ("name", "material", "finish", "kind", "plan")
-PLAN_KEYS = ("front", "up", "views", "section", "origin", "datums", "scale", "details", "notes", "dims", "skip_dims")   # docs/PLAN_OVERRIDES.md
+PLAN_KEYS = ("front", "up", "views", "section", "origin", "datums", "scale", "details", "notes", "dims", "skip_dims", "auxiliary")   # docs/PLAN_OVERRIDES.md
 TYPES = {str: "text", bool: "true or false", int: "a whole number", list: "a list", dict: "an object"}
 
 

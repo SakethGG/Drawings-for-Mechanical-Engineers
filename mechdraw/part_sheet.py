@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from . import raster
+from . import raster, tilt
 from .canvas import Arc, Line, Text
 from .features import AX, _vertices, bolt_circle, flank_angle, group_holes, others, r3, recesses, turned_axis
 from .frame import measure_notes, new_sheet, notes_block, revision_block, table, text_height, title_block
@@ -46,7 +46,11 @@ class PartPlan:
         self._views()
         # The picture shows the end that carries the detail, like the views do.
         self.picture = "iso_left" if self.best_end < 0 and "left" in self.views and "right" not in self.views else "iso"
+        self.tilts = tilt.find(self.shape, self.F, opts) if self.over.get("auxiliary", True) and not self.turned else []
+        self.tilts = [t for t in self.tilts if any(DIRS[v][0] == t.p for v in self.views)]
         self._datums()
+        for t in self.tilts:
+            t.set_origin(self.origin)
 
     # ------------------------------------------------------------- views
     def _views(self):
@@ -611,11 +615,11 @@ class Dims:
 
     def build(self):
         self.pos = defaultdict(list)
-        F, b, turned = self.F, self.F.box, self.p.turned
+        F, b, turned, tilts = self.F, self.F.box, self.p.turned, self.p.tilts
         self.model_defined += [("lettering", None, "engraved mark")] * F.tiny
         # A fillet has a radius, whichever way it runs. Everything else at a compound angle is left to the model.
-        self.fillets = [r3(f.r) for f in F.skew if f.kind == "cyl" and f.sweep < 3.2 and f.r < 0.1 * max(F.size)]
-        self.model_defined += [("angle", None, "compound angle")] * (len(F.skew) - len(self.fillets)) + [("angle", None, "drafted corner")] * len(F.corners)
+        self.fillets = [r3(f.r) for f in F.skew if f.kind == "cyl" and f.sweep < 3.2 and f.r < 0.1 * max(F.size) and not any(id(f) in t.cyls for t in tilts)]
+        self.model_defined += [("angle", None, "compound angle")] * (sum(not any(id(f) in t.cyls for t in tilts) for f in F.skew) - len(self.fillets)) + [("angle", None, "drafted corner")] * len(F.corners)
         if turned:
             self._turned()
         bores = [(h.ax, h.c, max([h.d] + [s[0] for s in h.steps]), h.lo, h.hi) for h in F.holes]
@@ -633,15 +637,25 @@ class Dims:
         for ax in range(3):
             if turned and ax != 0:
                 continue
+            inside = b[ax] + 1e-3 < self.p.origin[ax] < b[ax + 3] - 1e-3
+            slope = lambda v: any(id(f) in (t.cyls if ax == t.p else t.cyls | t.planes) and min(abs(f.box[ax] - v), abs(f.box[ax + 3] - v)) < 5e-3
+                                  for t in tilts for f in F.faces)
             for v in (b[ax], b[ax + 3]):                 # overall size, also for rounded ends
+                if inside and (slope(b[ax]) or slope(b[ax + 3])):
+                    continue                             # it follows from the slope: given once across, for reference
                 tangent = any(m.ax != ax and abs(abs(v - m.loc[ax]) - m.r) < 5e-3 for m in F.bosses) or self._round_end(ax, v) or \
-                    not turned and any(f.kind == "sphere" and abs(abs(v - f.loc[ax]) - f.r) < 5e-3 for f in F.faces)
+                    not turned and any(f.kind == "sphere" and abs(abs(v - f.loc[ax]) - f.r) < 5e-3 for f in F.faces) or slope(v)
                 self.loc(ax, v, None, b, "tangent" if tangent else "extent", 100)
         for ax, f in F.angled:                           # sloping faces: both ends of the edge, at the real corner
+            if any(id(f) in t.planes for t in tilts):
+                continue                                 # given by its angle and in the auxiliary view
             u, v = others(ax)
             down = f.n[u] * f.n[v] > 0
+            follows = self._follows(ax, f)
             for k, o, flip in ((u, v, down), (v, u, down)):
                 for end in (0, 1):
+                    if follows[1 - end if k == v and down else end]:
+                        continue
                     bx = list(f.box)
                     bx[k] = bx[k + 3] = f.box[k + 3 * end]
                     oe = f.box[o + 3 * ((1 - end) if flip else end)]
@@ -656,6 +670,8 @@ class Dims:
         self._cones()
         self._rounds()
         self._chamfers()
+        for t in tilts:
+            self._tilt(t)
         self._asked()
         self._emit()
 
@@ -673,6 +689,67 @@ class Dims:
         if any(abs(f.off - v) < 5e-3 for f in self.F.planes(ax)):
             return False
         return any(abs(abs(v - c[others(k).index(ax)]) - r) < 5e-3 for k in others(ax) for c, r in self._located(k)[0])
+
+    def _follows(self, ax, f):
+        """For the two ends of a sloping face: does the end follow from circles that have a size and a place? A line that touches
+        such a circle needs no coordinates for the point of contact. Nor does the other end, when the line runs parallel to
+        the axis of an ear, which points from its hole to another centre."""
+        a, k = others(ax)
+        P = [(e[a], e[k]) for e in tilt.line_ends(ax, f)]
+        d = (P[1][0] - P[0][0], P[1][1] - P[0][1])
+        n = math.hypot(*d) or 1
+        circles, mids = self._located(ax)
+        off = lambda c, p: abs((c[0] - p[0]) * d[1] - (c[1] - p[1]) * d[0]) / n             # distance from the line through p
+        touch = [next((c for c, r in circles if abs(math.dist(p, c) - r) < 0.02 and abs(off(c, p) - r) < 0.02), None) for p in P]
+        ear = any(c and any(math.dist(m, c) > 1 and off(m, c) < 0.02 for m in mids) for c in touch)
+        return [bool(t) or ear for t in touch]
+
+    def _tilt(self, T):
+        """The parent view of an auxiliary view: angle, thickness, place and axes of the inclined portion, which is seen edge-on here."""
+        F, p, v = self.F, T.p, self.parent(T)
+        V, P = self.views[v], lambda q, z: self.pt(v, T.corner(q, z))
+        q0, q1 = T.F.box[T.qi], T.F.box[T.qi + 3]
+        faces = [(q0, q1, T.z)]
+        if T.back is not None:                           # the back: as long as the plane there
+            on = [tilt.line_ends(p, f) for ax, f in F.angled if id(f) in T.planes and abs(np.dot(f.n, T.n) + 1) < 1e-6]
+            qs = [T.map(E)[T.qi] for e in on for E in e if abs(T.map(E)[2] - T.back) < 0.02]
+            if qs:
+                faces.append((min(qs), max(qs), T.back))
+            a, b = P(T.free, T.z), P(T.free, T.back)
+            V.aligned(a, b, T.z - T.back)
+            self.required[("aligned", r3(T.z - T.back))] = "thickness"
+        opt = []
+        for a, b, z in faces:
+            for s, e in ((a, b), (b, a)):
+                A, B = P(s, z), P(e, z)
+                deg = math.degrees(math.atan2(B[1] - A[1], B[0] - A[0]))
+                opt.append((A, deg, 0.0 if abs(deg) <= 90 else 180.0 if deg > 0 else -180.0))
+        value = abs(opt[0][1] - opt[0][2])
+        V.angle(opt, value)
+        self.required[("°", r3(value))] = "slope"
+        others_ = [e for ax, f in F.angled if ax == p and id(f) in T.planes and abs(np.dot(f.n, T.n)) < 1e-6 for e in tilt.line_ends(p, f)]
+        flat = lambda E, k: any(abs(f.off - E[k]) < 0.02 and all(f.box[j] - 0.02 <= E[j] <= f.box[j + 3] + 0.02 for j in others(k)) for f in F.planes(k))
+        sharp = lambda E: any(math.dist([E[k] for k in others(p)], [e[k] for k in others(p)]) < 0.02 for e in others_) or any(flat(E, k) for k in others(p))
+        for a, b, z in faces[1:]:                        # the length of the front is in the auxiliary view
+            if abs(abs(b - a) - (q1 - q0)) > 0.02 and sharp(T.corner(a, z)) and sharp(T.corner(b, z)):
+                V.aligned(P(a, z), P(b, z), abs(b - a))
+                self.required[("aligned", r3(abs(b - a)))] = "length of the slope"
+        joint = [(E, k) for q in (q0, q1) for E in [T.corner(q, T.z)] for k in others(p) if flat(E, k)]
+        if joint:                                        # it grows out of a square face: where the slope begins
+            E, k = joint[0]
+            m = 3 - p - k
+            self.loc(m, E[m], v, (*E, *E), "slope", 60)
+        elif T.F.holes or T.F.bosses:                    # it stands free: where the axis of the main bore meets its face
+            c = max(T.F.holes, key=lambda h: h.d).c if T.F.holes else T.F.bosses[0].loc[:2]
+            E = T.world(*c, T.z)
+            for k in others(p):
+                self.loc(k, E[k], v, (*E, *E), "hole", 65)
+        for c, lo, hi in {(tuple(map(r3, h.c)), h.lo, h.hi) for h in T.F.holes} | {(tuple(r3(q) for q in m.loc[:2]), m.lo, m.hi) for m in T.F.bosses}:
+            V.center_line(self.pt(v, T.world(*c, lo)), self.pt(v, T.world(*c, hi)))
+
+    def parent(self, T):
+        """The view that shows an inclined portion edge-on."""
+        return next(v for v in self.views if DIRS[v][0] == T.p)
 
     def _asked(self):
         """Single dimensions that the options add or drop. The numbers are positions in the drawing frame, as in `no_size` of the manifest."""
@@ -1409,7 +1486,7 @@ class Dims:
         for (v, ax), items in plan.items():
             self._emit_axis(v, ax, items)
         for ax, (v, args, *_) in self.overall.items():       # datum inside the part: overall size once, for reference
-            if args:
+            if args and not self.given(ax):
                 self.views[v].dim(*args, axis=AX[ax], ref=True)
 
     @staticmethod
@@ -1450,6 +1527,10 @@ class Dims:
                     used |= {r3(f.off), r3(g.off)}
                     out.append((f.off, g.off))
         return out
+
+    def given(self, ax):
+        """Is the overall size along this axis on another view?"""
+        return False
 
     def _start(self, v, boxes, hor, side):
         """Where an extension line leaves the part: the end of the feature nearest to that side."""
@@ -1589,14 +1670,30 @@ def iso_picture(shape, color, frame, px_target=900):
     return raster.shade_png(ID, S, [color]), lo[0], lo[1], ID.shape[1] * px, ID.shape[0] * px
 
 
+class TiltDims(Dims):
+    """Dimensions of an auxiliary view. What the principal views say already is left out."""
+
+    def loc(self, ax, v, pref, box, what, weight, group=None):
+        T = self.p
+        if ax == 2 or ax == T.pi and what in ("face", "extent") and any(abs(v - q) < 0.02 for q in T.known):
+            return
+        super().loc(ax, v, pref, box, what, weight, group)
+
+    def given(self, ax):
+        T = self.p
+        return ax == T.pi and all(any(abs(v - q) < 0.02 for q in T.known) for v in (T.F.box[ax], T.F.box[ax + 3]))
+
+
 class PartSheet:
     def __init__(self, part, opts, threads=None, up="z", fits=None):
         self.part, self.opts, self.scales = part, opts, usable_scales(opts.standard)
         self.plan = p = PartPlan(part, opts, threads, up, fits)
         sh = p.shape
         plain = [v for v in p.views if v not in p.sections]
-        jobs = [hlr_task(sh, FRAMES[v]) for v in plain] + ([hlr_task(sh, FRAMES[p.picture], False)] if opts.isometric else [])
+        jobs = [hlr_task(t.shape, FRAMES["front"], False) for t in p.tilts] + [hlr_task(sh, FRAMES[v]) for v in plain] + ([hlr_task(sh, FRAMES[p.picture], False)] if opts.isometric else [])
         res = run_many(jobs, 60) if jobs else []
+        for t in p.tilts:
+            t.proj, t.known = t.crop(res.pop(0)), [q * (t.r if t.pi == 0 else t.u)[t.p] for q in (p.F.box[t.p], p.F.box[t.p + 3])]
         self.proj = dict(zip(plain, res))
         for v, (ax, at) in list(p.sections.items()):
             try:
@@ -1611,7 +1708,7 @@ class PartSheet:
                 p.removed.remove(r)
         if not p.over.get("views"):
             self._reveal()
-            if not p.turned:
+            if not p.turned and not p.tilts:
                 self._spare()
         self.iso = res[-1] if opts.isometric else None
         self.pic = iso_picture(sh, part.color, FRAMES[p.picture]) if opts.isometric and opts.shaded_iso else None
@@ -1681,7 +1778,23 @@ class PartSheet:
             L = cut_letter[r["view"]] = next(letters)
             cuts[r["view"]] = View(f"section {L}", r["proj"], scale, o, h, f"SECTION {L}-{L}")
         d = Dims(p, views, cuts, density, max_rows)
+        slopes = []
+        for t in p.tilts:
+            L, v = next(letters), d.parent(t)
+            spots = [t.corner(t.F.box[t.qi] + k * t.F.size[t.qi], t.z) for k in (.5, .42, .58, .34, .66, .26, .74, .18, .82, .1, .9, .03, .97)]
+            V = View(f"view {L}", t.proj, scale, o, h, f"VIEW {L}")
+            V.near = (v, d.pt(v, spots[0]), d.pt(v, t.n))
+            slopes.append((t, V, TiltDims(t, {"front": V}, {}, density, max_rows), (v, [d.pt(v, P) for P in spots], d.pt(v, t.n), L)))
         d.build()
+        for t, V, e, (v, *arrow) in slopes:
+            views[v].sight(*arrow)
+            e.build()
+            own = lambda a: f"{V.name[-1]}{a}" if a in AXN else a                    # x and y of this view are not those of the part
+            d.required.update({(own(a), q): w for (a, q), w in e.required.items()})
+            d.model_defined += [(own(a) if a in AXN else a, q, w) for a, q, w in e.model_defined if a != "z"]
+            d.notes += e.notes
+            d.unplaced += e.unplaced
+            d.buried += e.buried
         if o.datums:
             self._datum_marks(views, d)
         for r in p.removed:
@@ -1714,7 +1827,10 @@ class PartSheet:
             if V is None:
                 raise ValueError(f"plan.notes: this sheet has no view {q['view']!r}. It has {', '.join([*views, *cuts])}")
             V.callout([(tuple(q["at"]), 0)], [str(i)], kind="flag")
-        extra = [c.finish() for c in cuts.values()] + extra
+        extra = [V.finish() for _, V, *_ in slopes] + [c.finish() for c in cuts.values()] + extra
+        for _, V, *_ in slopes:
+            for q in V.dims_out:
+                q["axis"] = V.name[-1] + q["axis"] if q["axis"] in AXN else q["axis"]
         for v in views.values():
             v.finish()
         for v in list(views.values()) + extra:           # callouts that found no room are given in the notes
@@ -1948,6 +2064,9 @@ class PartSheet:
         S = views[src]
         x, y = S.origin[0] + gx + p[0] * S.s, S.origin[1] + gy + p[1] * S.s
         w, h = V.bbox[2] - V.bbox[0], V.bbox[3] - V.bbox[1]
+        if isinstance(plane, tuple):                     # auxiliary view: out along the line of sight
+            n = math.hypot(*plane) or 1
+            return [(x + plane[0] / n * k - w / 2, y + plane[1] / n * k - h / 2) for k in (max(w, h) / 2 + q for q in (30, 60, 90))]
         if plane:
             return [(x + V.bbox[0], S.placed[1] + gy - GAP - h), (x + V.bbox[0], S.placed[3] + gy + GAP)]
         return [(x - w / 2, y - h / 2)]
