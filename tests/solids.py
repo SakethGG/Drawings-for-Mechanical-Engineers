@@ -1,0 +1,174 @@
+"""Small test solids, made with the geometry kernel alone, so the tests need no modelling package."""
+import math
+
+from OCP.BRepAdaptor import BRepAdaptor_Curve
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon, BRepBuilderAPI_Transform
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
+from OCP.BRepGProp import BRepGProp
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism, BRepPrimAPI_MakeSphere
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.GProp import GProp_GProps
+from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+from OCP.TopAbs import TopAbs_EDGE
+from OCP.TopoDS import TopoDS
+from OCP.TopTools import TopTools_ListOfShape
+
+from mechdraw.loader import Part, bbox, explore
+from mechdraw.part_sheet import PartSheet
+from mechdraw.standards import Options
+
+AXES = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
+
+
+def box(x, y, z, at=(0, 0, 0)):
+    return BRepPrimAPI_MakeBox(gp_Pnt(*at), x, y, z).Shape()
+
+
+def cyl(d, length, at=(0, 0, 0), axis="z"):
+    return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*at), gp_Dir(*AXES[axis])), d / 2, length).Shape()
+
+
+def cone(d1, d2, length, at=(0, 0, 0), axis="z"):
+    return BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(*at), gp_Dir(*AXES[axis])), d1 / 2, d2 / 2, length).Shape()
+
+
+def ball(d, at):
+    return BRepPrimAPI_MakeSphere(gp_Pnt(*at), d / 2).Shape()
+
+
+def prism(points, length, z=0):
+    """Polygon in the plane z, pulled up."""
+    p = BRepBuilderAPI_MakePolygon()
+    for x, y in points:
+        p.Add(gp_Pnt(x, y, z))
+    p.Close()
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(p.Wire()).Face(), gp_Vec(0, 0, length)).Shape()
+
+
+def _edges(s, pick):
+    """The edges for which pick(middle of the edge) is true."""
+    for e in explore(s, TopAbs_EDGE):
+        c = BRepAdaptor_Curve(TopoDS.Edge_s(e))
+        if pick(c.Value((c.FirstParameter() + c.LastParameter()) / 2).Coord()):
+            yield TopoDS.Edge_s(e)
+
+
+def rounded(s, r, pick):
+    f = BRepFilletAPI_MakeFillet(s)
+    for e in _edges(s, pick):
+        f.Add(r, e)
+    return f.Shape()
+
+
+def chamfered(s, leg, pick):
+    f = BRepFilletAPI_MakeChamfer(s)
+    for e in _edges(s, pick):
+        f.Add(leg, e)
+    return f.Shape()
+
+
+def cut(s, *tools):
+    op, body, cutters = BRepAlgoAPI_Cut(), TopTools_ListOfShape(), TopTools_ListOfShape()
+    body.Append(s)
+    for t in tools:
+        cutters.Append(t)
+    op.SetArguments(body)
+    op.SetTools(cutters)                                 # all at once: much faster for hundreds of holes
+    op.Build()
+    return op.Shape()
+
+
+def fuse(s, *more):
+    for t in more:
+        s = BRepAlgoAPI_Fuse(s, t).Shape()
+    u = ShapeUpgrade_UnifySameDomain(s, True, True, True)
+    u.Build()
+    return u.Shape()
+
+
+def moved(s, by):
+    t = gp_Trsf()
+    t.SetTranslation(gp_Vec(*by))
+    return BRepBuilderAPI_Transform(s, t, True).Shape()
+
+
+def tilted(s, at, axis, angle):
+    """Turned about an axis through `at`, in degrees."""
+    t = gp_Trsf()
+    t.SetRotation(gp_Ax1(gp_Pnt(*at), gp_Dir(*axis)), math.radians(angle))
+    return BRepBuilderAPI_Transform(s, t, True).Shape()
+
+
+def mirrored(s):
+    """The left-hand version of a right-hand part."""
+    t = gp_Trsf()
+    t.SetMirror(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)))
+    return BRepBuilderAPI_Transform(s, t, True).Shape()
+
+
+def save_step(path, *shapes):
+    """Several unnamed solids side by side in one file."""
+    w = STEPControl_Writer()
+    for s in shapes:
+        w.Transfer(s, STEPControl_AsIs)
+    w.Write(str(path))
+
+
+def slot(length, width, depth, at):
+    """Slot along x, cut down from height at[2]."""
+    x, y, z = at
+    r = (length - width) / 2
+    return fuse(box(2 * r, width, depth, (x - r, y - width / 2, z - depth)), cyl(width, depth, (x - r, y, z - depth)), cyl(width, depth, (x + r, y, z - depth)))
+
+
+def part(shape, name="TEST PART", pid="P001"):
+    g = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, g)
+    b = bbox(shape)
+    p = Part(id=pid, name=name, shape=shape, volume=g.Mass(), area=0, size=tuple(b[i + 3] - b[i] for i in range(3)), color=(.7, .74, .8))
+    p.number, p.kind = "T-001", "make"
+    return p
+
+
+def draw(shape, **opts):
+    """One detail sheet and the plan behind it."""
+    o = Options.from_dict({"sheet": "A3", **opts})
+    s = PartSheet(part(shape), o)
+    return s.build(), s.plan, o
+
+
+def words(sheet, *roles):
+    return [p.s for p in sheet.prims if hasattr(p, "s") and isinstance(p.s, str) and (not roles or p.role in roles)]
+
+
+def plate():
+    """100 x 60 x 20 with four counterbored holes, a slot and a blind hole that opens at the bottom."""
+    s = box(100, 60, 20)
+    for x in (12, 88):
+        for y in (12, 48):
+            s = cut(s, cyl(6.6, 20, (x, y, 0)), cyl(11, 6, (x, y, 14)))
+    return cut(s, slot(30, 8, 20, (50, 30, 20)), cyl(10, 7, (30, 30, 0)))
+
+
+def cup(floor=0.0, notches=0):
+    """Ø40 x 25 along x with a Ø30 bore, 18 deep, open at x = 0. floor: radius between wall and bottom. notches: round ones in the rim."""
+    s = cut(cyl(40, 25, axis="x"), cyl(30, 18, axis="x"))
+    if floor:
+        s = rounded(s, floor, lambda p: abs(p[0] - 18) < 1e-6)
+    for i in range(notches // 2):
+        s = cut(s, cyl(8, 60, (0, 0, -30)) if i == 0 else cyl(8, 60, (0, -30, 0), "y"))
+    return s
+
+
+def star(n=5, big=30, small=16, r=2):
+    """Points of a star with n rounded tips and valleys, as a prism 6 high."""
+    P = [((big if i % 2 == 0 else small) / 2, math.pi * i / n) for i in range(2 * n)]
+    s = prism([(q * math.cos(t), q * math.sin(t)) for q, t in P], 6)
+    return rounded(s, r, lambda p: abs(p[2] - 3) < 1e-6)
+
+
+def shaft():
+    """Two bearing seats of 20 either side of a 30 shoulder, and one 12 end."""
+    return fuse(cyl(20, 25, (0, 0, 0), "x"), cyl(30, 40, (25, 0, 0), "x"), cyl(20, 18, (65, 0, 0), "x"), cyl(12, 30, (83, 0, 0), "x"))

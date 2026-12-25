@@ -1,0 +1,381 @@
+"""What a machinist must find on a detail sheet, checked on small solids with known sizes."""
+import math
+import re
+
+import pytest
+import solids as S
+
+from mechdraw.features import analyse
+from mechdraw.qa import check_sheet
+
+
+@pytest.fixture(scope="module")
+def plate():
+    return S.draw(S.plate())
+
+
+@pytest.fixture(scope="module")
+def shaft():
+    return S.draw(S.shaft())
+
+
+def errors(sheet, opts):
+    return [f for f in check_sheet(sheet, opts) if f["level"] == "error"]
+
+
+def places(sheet, view):
+    return {(d["axis"], round(d["value"], 2)) for d in sheet.dims if d["view"] == view}
+
+
+def test_features_are_read_from_the_solid():
+    f = analyse(S.plate())
+    thru = [h for h in f.holes if h.thru]
+    assert len(f.holes) == 5 and len(thru) == 4
+    assert all(abs(h.d - 6.6) < 1e-6 and [tuple(round(v, 3) for v in q) for q in h.steps] == [(6.6, 0, 14), (11, 14, 20)] for h in thru)
+    blind = next(h for h in f.holes if not h.thru)
+    assert (round(blind.d, 3), round(blind.hi - blind.lo, 3)) == (10, 7)
+    assert [(round(s.w, 3), round(s.w + s.cc, 3), s.thru) for s in f.slots] == [(8, 30, True)]
+
+
+def test_every_hole_has_size_count_and_place(plate):
+    sheet, plan, opts = plate
+    text = S.words(sheet, "dim")
+    assert "4X Ø6.6 THRU" in text and "⌴ Ø11 ↧6" in text and "SLOT 8 X 30 THRU" in text and "Ø10 ↧7" in text
+    assert {("x", 12), ("x", 88), ("x", 50), ("y", 12), ("y", 48), ("y", 30)} <= places(sheet, "front")
+    assert not sheet.meta["unplaced"] and not sheet.meta["buried"] and not errors(sheet, opts)
+
+
+def test_overall_size_is_given_once(plate):
+    dims = [(d["axis"], d["value"]) for d in plate[0].dims if d["kind"] == "linear"]
+    for size in (("x", 100), ("y", 60), ("z", 20)):
+        assert dims.count(size) == 1
+
+
+def test_a_hole_in_the_far_face_gets_a_view_that_shows_it(plate):
+    sheet, plan, _ = plate
+    assert "back" in plan.views and "REAR VIEW" in S.words(sheet, "label")
+    assert {("x", 30), ("y", 30), ("Ø", 10)} <= places(sheet, "back")            # located in full where it is seen
+    assert ("Ø", 10) not in places(sheet, "front")
+
+
+def test_datums_are_three_faces_in_order_of_size(plate):
+    sheet, plan, _ = plate
+    assert sorted(sheet.datums) == ["A", "B", "C"]
+    assert [d["axis"] for d in plan.describe()["datums"].values()] == ["z", "y", "x"]
+
+
+def test_shaft_is_one_view_with_diameters_and_a_bearing_seat_datum(shaft):
+    sheet, plan, opts = shaft
+    assert plan.turned and [v["name"] for v in sheet.views] == ["front", "iso"]
+    assert {"2X Ø20", "Ø30", "Ø12"} <= set(S.words(sheet, "dim"))
+    assert plan.describe()["axis_datum"] == 20                                     # the seats, not the larger shoulder
+    assert {("x", 25), ("x", 65), ("x", 83), ("x", 113)} <= places(sheet, "front")
+    assert not errors(sheet, opts)
+
+
+def test_no_tolerances_yet(plate, shaft):
+    for sheet, *_ in (plate, shaft):
+        text = " ".join(S.words(sheet))
+        assert "TOLERANCES: NOT YET ASSIGNED" in text and "±" not in text
+
+
+def test_inch_drawings_follow_asme_number_style():
+    sheet, _, opts = S.draw(S.plate(), standard="ASME", projection="third", units="in", decimals=3, sheet="ANSI B")
+    text = S.words(sheet, "dim")
+    assert "3.937" in text and ".472" in text and "4X Ø.260 THRU" in text          # no leading zero, equal decimals
+    assert not errors(sheet, opts)
+
+
+@pytest.fixture(scope="module")
+def angle():
+    """An angle with a hole along each axis. Two of them line up, 25 from the same edge. On the sheet y is up and z is depth."""
+    s = S.fuse(S.box(80, 50, 10), S.box(10, 50, 60))
+    return S.cut(s, S.cyl(8, 10, (50, 25, 0)), S.cyl(12, 10, (0, 25, 40), "x"), S.cyl(6, 50, (5, 0, 52), "y"))
+
+
+def test_each_hole_is_located_where_it_looks_round(angle):
+    sheet, _, opts = S.draw(angle)
+    assert {("Ø", 8), ("x", 50), ("z", 25)} <= places(sheet, "top")
+    assert {("Ø", 12), ("y", 40), ("z", 25)} <= places(sheet, "right")
+    assert {("Ø", 6), ("x", 5), ("y", 52)} <= places(sheet, "front")
+    assert not errors(sheet, opts)
+
+
+@pytest.mark.parametrize("projection,side", [("first", 1), ("third", -1)])
+def test_projection_puts_the_views_on_the_right_side(angle, projection, side):
+    sheet, _, opts = S.draw(angle, projection=projection)
+    v = {q["name"]: q["body"] for q in sheet.views}
+    assert (v["front"][1] - v["top"][1]) * side > 0                                # first angle: top view below the front
+    end = next(n for n in ("right", "left") if n in v)
+    assert (v["front"][0] - v[end][0]) * side * (1 if end == "right" else -1) > 0
+    assert not errors(sheet, opts)
+
+
+def test_tiny_parts_are_enlarged_until_they_can_be_read():
+    sheet, _, opts = S.draw(S.cut(S.box(1.6, 0.8, 0.5), S.cyl(0.3, 0.5, (0.4, 0.4, 0))))
+    assert sheet.scale == 50 and not errors(sheet, opts)
+    assert S.draw(S.box(12, 8, 5))[0].scale <= 10
+
+
+@pytest.mark.parametrize("name", ["plate", "shaft", "arm"])
+def test_the_place_of_a_part_in_space_does_not_matter(name):
+    """In many files the parts sit where the assembly has them, far away from zero."""
+    arm = lambda: S.fuse(S.cut(S.box(120, 16, 8), S.cyl(5, 8, (110, 8, 0))), S.cut(S.cyl(30, 14, (0, 8, 0)), S.cyl(12, 14, (0, 8, 0))))
+    shape = arm() if name == "arm" else getattr(S, name)()
+    sheets = [S.draw(S.moved(shape, by))[0] for by in ((0, 0, 0), (310, -270, 95))]
+    a, b = ([(p.s, round(p.x, 1), round(p.y, 1)) for p in s.prims if getattr(p, "role", "") in ("dim", "note", "datum")] for s in sheets)
+    assert sheets[0].scale == sheets[1].scale and sorted(a) == sorted(b)
+
+
+def test_a_plate_with_hundreds_of_holes_stays_readable():
+    """Too many for a table: every size and count is given, and the largest holes are located."""
+    corners = [S.cyl(6, 4, (x, y, 0)) for x in (8, 192) for y in (8, 112)]
+    field = [S.cyl(2, 4, (25 + 10 * i, 15 + 6 * j, 0)) for i in range(16) for j in range(16)]
+    sheet, _, opts = S.draw(S.cut(S.box(200, 120, 4), *corners, *field))
+    words = S.words(sheet, "dim")
+    assert "256X Ø2 THRU" in words and "4X Ø6 THRU" in words and not errors(sheet, opts)
+    assert not any("HOLE TABLE" in w for w in S.words(sheet)) and any("LIMITED-DIMENSION" in w for w in S.words(sheet))
+    assert {"8", "192", "112"} <= set(words) and len(sheet.dims) < 20
+
+
+def test_engraved_lettering_is_left_to_the_cad_model():
+    """Text falls apart into microscopic bores. They get no callout and no section, but the sheet says that it is limited."""
+    body = S.cut(S.box(25, 10, 8), S.cyl(0.05, 0.05, (5, 5, 0)), S.cyl(0.04, 0.05, (6, 5, 0)))
+    sheet, p, _ = S.draw(body)
+    assert not p.sections and not [w for w in S.words(sheet, "dim") if "Ø" in w]
+    assert any("LIMITED-DIMENSION" in w for w in S.words(sheet))
+
+
+def test_options_shape_the_sheet():
+    sheet, plan, _ = S.draw(S.plate(), datums=False, sections=False, isometric=False, scale="1:2", sheet="A4", notes=["DEBURR ALL HOLES"])
+    assert not sheet.datums and not plan.sections and "iso" not in [v["name"] for v in sheet.views]
+    assert sheet.scale == 0.5 and sheet.size_name == "A4" and any("DEBURR ALL HOLES" in w for w in S.words(sheet, "note"))
+
+
+def test_plan_overrides_reach_the_drawing():
+    plan = {"views": ["front", "top"], "section": False, "origin": {"x": 100}, "notes": ["Mask the slot"], "scale": "1:2"}
+    sheet, p, _ = S.draw(S.plate(), parts={"P001": {"plan": plan}})
+    assert [v["name"] for v in sheet.views] == ["front", "top", "iso"] and not p.sections
+    assert ("x", 88) in places(sheet, "front") and p.origin[0] == 100 and sheet.scale == 0.5
+    assert any("MASK THE SLOT" in w for w in S.words(sheet, "note"))
+
+
+def test_datums_can_be_chosen():
+    want = {"A": {"axis": "z", "at": 20}, "B": {"diameter": 10}, "C": {"axis": "x", "at": 100}}
+    sheet, p, opts = S.draw(S.plate(), parts={"P001": {"plan": {"datums": want}}})
+    d = p.describe()
+    assert sorted(sheet.datums) == ["A", "B", "C"] and d["datums"]["A"]["at"] == 20 and d["round_datums"]["B"]["diameter"] == 10
+    assert ("x", 88) in places(sheet, "front") and ("x", 12) in places(sheet, "front") and p.origin[0] == 100
+    assert not errors(sheet, opts)
+    for bad, hint in (({"A": {"axis": "z", "at": 3}}, "0, 7, 14, 20"), ({"A": {"diameter": 9}}, "6.6, 10, 11"), ({"B": {"axis": "z", "at": 0}}, "without a gap")):
+        with pytest.raises(ValueError, match=hint):
+            S.draw(S.plate(), parts={"P001": {"plan": {"datums": bad}}})
+
+
+def test_the_datum_leader_points_at_the_datum_itself():
+    """A counterbored hole shows two circles. The letter belongs to the one that was asked for."""
+    for d in (6.6, 11):
+        sheet, *_ = S.draw(S.plate(), parts={"P001": {"plan": {"datums": {"A": {"axis": "z", "at": 0}, "B": {"diameter": d}}}}})
+        v = next(v for v in sheet.views if v["name"] == "front")
+        o, k = v["origin"], v["scale"]
+        gap = [abs(math.dist((o[0] + x * k, o[1] + y * k), end) - d / 2 * k) for x in (12, 88) for y in (12, 48) for a, b, *_ in sheet.leaders for end in (a, b)]
+        assert min(gap) < 0.02 and sorted(sheet.datums) == ["A", "B"]
+
+
+def test_a_hidden_datum_bore_gets_its_letter_in_the_section():
+    """The wide bore is closed on both sides by smaller ones, so no view shows it as a circle."""
+    body = S.cut(S.box(80, 60, 30), S.cyl(12, 30, (40, 30, 0)), S.cyl(24, 14, (40, 30, 8)))
+    sheet, p, opts = S.draw(body, parts={"P001": {"plan": {"datums": {"A": {"axis": "z", "at": 0}, "B": {"diameter": 24}}}}})
+    words = S.words(sheet, "dim")
+    assert p.sections and sorted(sheet.datums) == ["A", "B"] and not errors(sheet, opts)
+    assert {"Ø12 THRU", "Ø24 X 14 LONG", "8"} <= set(words)         # size, length and distance from the datum
+
+
+def test_different_bores_from_both_ends_are_told_apart():
+    """A housing with a wide seat on one side and a narrower one on the other."""
+    body = S.cut(S.box(80, 60, 40), S.cyl(20, 40, (40, 30, 0)), S.cyl(32, 10, (40, 30, 30)), S.cyl(28, 8, (40, 30, 0)))
+    sheet, p, opts = S.draw(body)
+    seen_from_above = 1 if p.F.holes[0].steps[-1][0] == 32 else -1            # the part may have been turned over
+    near, far = ("⌴ Ø32 ↧10", "⌴ Ø28 ↧8")[::seen_from_above]
+    assert {"Ø20 THRU", near + " NEAR SIDE", far + " FAR SIDE"} <= set(S.words(sheet, "dim")) and not errors(sheet, opts)
+
+
+def test_a_hole_that_no_view_shows_is_reported():
+    """Counterbored hole from the side, on a sheet with one view and no section."""
+    body = S.cut(S.box(80, 60, 30), S.cyl(5, 80, (0, 30, 15), "x"), S.cyl(9, 6, (0, 30, 15), "x"))
+    sheet, _, opts = S.draw(body, sections=False, parts={"P001": {"plan": {"views": ["front"], "front": "+z"}}})
+    assert any("section would show it: Ø5 THRU ⌴ Ø9 ↧6" in f["message"] for f in check_sheet(sheet, opts))
+
+
+def test_a_bore_with_a_ledge_at_its_end_is_not_a_through_hole():
+    """The opening in the floor is square, so the round part of the hole stops at the floor."""
+    body = S.cut(S.box(60, 60, 20), S.cyl(30, 12, (30, 30, 8)), S.box(10, 10, 8, (25, 25, 0)))
+    sheet, *_ = S.draw(body)
+    assert "Ø30 ↧12" in S.words(sheet, "dim")
+
+
+def test_a_rounded_floor_belongs_to_the_bore():
+    """Depth is measured to the flat bottom, and a bore with a bottom is never called a through hole."""
+    sheet, p, opts = S.draw(S.cup(floor=4, notches=4))
+    text = S.words(sheet, "dim")
+    assert {"Ø30 ↧18", "R4", "4X R4 X 4 DEEP"} <= set(text) and not any("THRU" in t for t in text)
+    assert not errors(sheet, opts) and not sheet.meta["no_size"]
+    stepped = S.rounded(S.cut(S.box(60, 60, 30), S.cyl(10, 30, (30, 30, 0)), S.cyl(24, 12, (30, 30, 18))), 2, lambda q: abs(q[2] - 18) < 1e-6 and abs(q[0] - 30) > 8)
+    assert {"Ø10 THRU", "⌴ Ø24 ↧12"} <= set(S.words(S.draw(stepped)[0], "dim"))
+    drilled = S.cut(S.box(40, 40, 30), S.cyl(12, 14, (20, 20, 16)), S.ball(12, (20, 20, 16)))
+    assert "Ø12 ↧20" in S.words(S.draw(drilled)[0], "dim")
+
+
+def test_a_shallow_recess_around_a_square_opening_is_not_a_through_hole():
+    """Another face of the part lies at the same height as the floor of the recess. That must not confuse it."""
+    body = S.cut(S.fuse(S.cyl(60, 3), S.cyl(50, 20, (0, 0, 3))), S.cyl(30, 3), S.box(12, 12, 23, (-6, -6, 0)))
+    text = S.words(S.draw(body)[0], "dim")
+    assert "Ø30 ↧3" in text and "Ø30 THRU" not in text
+
+
+def test_a_lip_in_front_of_a_closed_space_is_not_a_through_hole():
+    pocket = S.cut(S.box(50, 50, 25, (-25, -25, 0)), S.box(29, 29, 15, (-14.5, -14.5, 7)), S.cyl(28, 3, (0, 0, 22)), S.cyl(3, 7))
+    lip = next(h for h in analyse(pocket).holes if h.d > 20)
+    assert not lip.thru and lip.depth == pytest.approx(3)
+    walls = S.cut(S.box(80, 80, 40), S.box(70, 70, 30, (5, 5, 5)), S.cyl(28, 5, (40, 40, 35)))       # a hole in the wall of a box is one
+    assert next(h for h in analyse(walls).holes).thru
+
+
+def test_a_ring_groove_is_one_note():
+    body = S.cut(S.cyl(60, 20), S.cut(S.cyl(44, 5, (0, 0, 15)), S.cyl(34, 5, (0, 0, 15))))
+    sheet, p, opts = S.draw(body)
+    text = S.words(sheet, "dim")
+    assert "GROOVE Ø34 TO Ø44 ↧5" in text and not {"Ø34", "Ø44", "Ø44 ↧5"} & set(text)
+    assert not errors(sheet, opts) and not sheet.meta["no_size"]
+
+
+def test_equal_holes_from_both_ends_stay_on_their_axis():
+    body = S.cut(S.box(80, 50, 60), *[S.cyl(8, 15, (x, 20, z)) for x in (25, 60) for z in (0, 45)])
+    F = analyse(body)
+    assert sorted((*(round(v, 3) for v in h.c), h.entry) for h in F.holes) == [(25, 20, -1), (25, 20, 1), (60, 20, -1), (60, 20, 1)]
+    assert {"4X Ø8 ↧15", "2 EACH END"} <= set(S.words(S.draw(body)[0], "dim"))
+
+
+def test_chamfers_and_tapers_inside_a_bore_are_given():
+    """Left out without a word in an early version: the worst mistake a drawing can make."""
+    ring = S.cut(S.cyl(40, 30), S.cyl(20, 30), S.cone(22, 20, 1), S.cone(20, 22, 1, (0, 0, 29)))
+    assert "2X 1 X 45°" in S.words(S.draw(ring)[0], "dim")
+    lead = S.cut(S.cyl(40, 30), S.cyl(20, 30), S.cone(24, 20, 8))
+    sheet, _, opts = S.draw(lead)
+    assert "Ø24 TO Ø20 X 8 LONG" in S.words(sheet, "dim") and not errors(sheet, opts)
+    sunk = S.cut(S.box(60, 40, 12), S.cyl(6, 12, (30, 20, 0)), S.cone(12, 6, 3, (30, 20, 0)), S.cone(6, 12, 3, (30, 20, 9)))
+    assert "⌵ Ø12 X 90° BOTH ENDS" in S.words(S.draw(sunk)[0], "dim")
+
+
+def test_a_chamfer_around_an_outline_counts_once():
+    """Eight faces around the plate and four holes, one cut. "12X" would send the reader looking for twelve places."""
+    at = [(x, y, 0) for x in (15, 65) for y in (15, 45)]
+    plate = S.rounded(S.box(80, 60, 12), 10, lambda q: abs(q[2] - 6) < 1)
+    plain = S.cut(plate, *[S.cyl(9, 12, q) for q in at])
+    sheet, _, opts = S.draw(S.chamfered(plain, 1, lambda q: q[2] < 1e-6))
+    assert {"1 X 45° ALL AROUND", "4X Ø9 THRU", "⌵ Ø11 X 90°"} <= set(S.words(sheet, "dim")) and not errors(sheet, opts)
+    deep = S.cut(plain, *[S.cyl(15, 6, (x, y, 6)) for x, y, _ in at])
+    sheet, _, opts = S.draw(S.chamfered(deep, 1, lambda q: q[2] < 1e-6))
+    assert {"1 X 45° ALL AROUND", "4X Ø9 THRU", "⌴ Ø15 ↧6", "4X 1 X 45°"} <= set(S.words(sheet, "dim")) and not errors(sheet, opts)
+
+
+def test_two_chamfers_that_meet_in_a_groove_are_two():
+    pin = S.chamfered(S.cyl(20, 10), 1, lambda q: q[2] > 9.99)
+    ring = S.chamfered(S.cut(S.cyl(40, 10), S.cyl(20, 10)), 1, lambda q: q[2] > 9.99 and math.hypot(q[0], q[1]) < 11)
+    sheet, _, _ = S.draw(S.cut(S.fuse(pin, ring), S.cyl(6, 10)))
+    assert "2X 1 X 45°" in S.words(sheet)
+
+
+def test_both_sides_of_a_rib_are_located_in_one_view():
+    sheet, _, opts = S.draw(S.fuse(S.box(90, 60, 12), S.box(12, 60, 70), S.box(40, 10, 40, (12, 25, 12))), up_axis="z")
+    at = {d["value"]: d["view"] for d in sheet.dims if d["value"] in (25, 35)}
+    assert len(at) == 2 and len(set(at.values())) == 1 and not errors(sheet, opts)
+
+
+def test_equal_tapers_share_one_note():
+    pegs = [q for x in (20, 60, 100) for q in (S.cyl(12, 6, (x, 20, 10)), S.cone(12, 6, 9, (x, 20, 16)))]
+    sheet, _, opts = S.draw(S.fuse(S.box(120, 40, 10), *pegs))
+    assert [t for t in S.words(sheet, "dim") if " X 18.43°" in t or " LONG" in t] in (["3X 9 X 18.43°"], ["3X Ø12 TO Ø6 X 9 LONG"])
+    assert not errors(sheet, opts)
+
+
+def test_a_star_of_arcs_and_lines_is_given_in_full():
+    sheet, _, opts = S.draw(S.cut(S.cyl(50, 12), S.moved(S.star(), (0, 0, 6))))
+    text = S.words(sheet, "dim")
+    assert "5X INTERNAL PROFILE EQ SP" in text and "JOINED BY TANGENT LINES" in text and "FORM PER CAD MODEL" not in text
+    on = [float(m[1]) for t in text for m in [re.fullmatch(r"5X R2 CENTERED ON Ø([\d.]+)", t)] if m]
+    # Centre of a corner rounding: r / sin(half the corner angle) inwards from the corner.
+    tip, valley = (15, 0), (8 * math.cos(math.pi / 5), 8 * math.sin(math.pi / 5))
+    half = math.atan2(valley[1], tip[0] - valley[0])
+    inner = math.pi - half - math.pi / 5
+    assert on == pytest.approx([2 * (15 - 2 / math.sin(half)), 2 * (8 + 2 / math.sin(inner))], abs=0.02)
+
+
+def test_what_has_no_size_is_named():
+    """An oblique face cannot be dimensioned yet, so the sheet and the check have to say so."""
+    knife = S.tilted(S.box(200, 200, 100, (-100, -100, 28)), (30, 20, 28), (1, 0.4, 0), 10)
+    sheet, _, opts = S.draw(S.cut(S.box(60, 40, 30), knife))
+    assert {"what": "compound angle"} in sheet.meta["no_size"]
+    assert any(f["rule"] == "limited-dimension" and "1 compound angle" in f["message"] for f in check_sheet(sheet, opts))
+    assert any("LIMITED-DIMENSION" in w for w in S.words(sheet))
+
+
+def test_single_dimensions_can_be_asked_for_and_dropped():
+    ribs = [S.box(2, 40, 1 + 0.2 * i, (3 + 6.1 * i, 0, 10)) for i in range(19)]
+    body = S.fuse(S.box(120, 40, 10), *ribs)
+    draw = lambda **plan: S.draw(body, parts={"P001": {"plan": {"front": "-y", "up": "+z", **plan}}})
+    sheet, p, _ = draw()
+    left = [q["at"] for q in sheet.meta["no_size"] if q.get("axis") == "x"]
+    given = [d["value"] for d in sheet.dims if d["axis"] == "x"]
+    assert left and p.origin[0] == 0
+    want, drop = left[0], next(v for v in given if 0 < v < 100)
+    again, *_ = draw(dims={"x": [want]}, skip_dims={"x": [drop]})
+    now = [d["value"] for d in again.dims if d["axis"] == "x"]
+    assert want in now and drop not in now
+    with pytest.raises(ValueError, match="outside the part"):
+        draw(dims={"x": [500]})
+    assert any("no view shows" in i for i in draw(dims={"x": [57.77]})[0].issues)
+
+
+def test_a_flag_note_points_at_its_place():
+    flag = {"text": "Sealing surface. Keep free of scratches", "view": "front", "at": [100, 45]}
+    sheet, _, opts = S.draw(S.plate(), parts={"P001": {"plan": {"notes": ["Deburr", flag]}}})
+    assert S.words(sheet, "flag") == ["1", "1"]                                      # in the list and at the place
+    notes = S.words(sheet, "note")
+    assert "SEALING SURFACE. KEEP FREE OF SCRATCHES" in notes and "2. DEBURR" in notes and not errors(sheet, opts)
+    v = next(v for v in sheet.views if v["name"] == "front")
+    spot = tuple(v["origin"][i] + c * v["scale"] for i, c in enumerate(flag["at"]))
+    assert any(k == "flag" and math.dist(a, spot) < 1e-6 for a, b, k in sheet.leaders)
+    with pytest.raises(ValueError, match="no view 'left'"):
+        S.draw(S.plate(), parts={"P001": {"plan": {"notes": [{**flag, "view": "left"}]}}})
+
+
+def test_a_coating_needs_a_word_about_the_sizes():
+    for said, note in (({}, False), ({"coating": "after"}, True)):
+        sheet, _, opts = S.draw(S.box(30, 20, 10), default_finish="ANODISE BLACK", **said)
+        assert any("ALL DIMENSIONS APPLY AFTER COATING" in w for w in S.words(sheet, "note")) == note
+        assert any(f["rule"] == "coating" for f in check_sheet(sheet, opts)) != note
+    sheet, *_ = S.draw(S.box(30, 20, 10), coating="after")                           # no finish, nothing to say
+    assert not S.words(sheet, "note")
+
+
+def test_the_surface_that_locates_the_part_is_the_datum():
+    from mechdraw.part_sheet import PartPlan
+    from mechdraw.standards import Options
+    ring = S.cut(S.cyl(60, 12), S.cyl(20, 12))                                      # a wheel: the rim is larger, the bore does the work
+    alone, fitted = PartPlan(S.part(ring), Options()), PartPlan(S.part(ring), Options(), fits={20.0: (2, 240.0, "BEARING")})
+    assert alone.describe()["axis_datum"] == 60 and fitted.describe()["round_datums"]["A"]["diameter"] == 20
+
+
+@pytest.mark.parametrize("bad", [{"scale": "big"}, {"sheet": "A9"}, {"units": "ft"}, {"decimals": 9}, {"formats": ["exe"]}, {"sheet_size": "A3"},
+                                 {"datums": "yes"}, {"parts": {"P001": {"plan": {"sections": 1}}}}, {"parts": {"P001": {"mat": "BRASS"}}},
+                                 {"coating": "maybe"}, {"parts": {"P001": {"plan": {"dims": [12]}}}}, {"parts": {"P001": {"plan": {"notes": [{"text": "X"}]}}}}])
+def test_wrong_options_are_refused_by_name(bad):
+    with pytest.raises(ValueError, match=str(next(iter(bad)) if "parts" not in bad else "Known keys|must look like|each note is text")):
+        S.draw(S.box(10, 10, 10), **bad)
+
+
+def test_texts_keep_to_known_wording(plate):
+    """Agents and shops search for these words, so a change must be deliberate."""
+    for t in S.words(plate[0], "dim"):
+        assert re.fullmatch(r"[0-9A-Z Ø⌴⌵↧.°()-]+", t), t

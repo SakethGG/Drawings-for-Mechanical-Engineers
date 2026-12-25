@@ -1,0 +1,224 @@
+"""Check finished sheets against the drafting rules. Every finding names the sheet and the rule.
+
+error   = the sheet must not be issued as is
+warning = a person should look, or some information is still missing
+"""
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+
+import numpy as np
+
+from .canvas import Arc, Line, Poly, Text, bounds, supported
+from .standards import SCALES
+from .view import _crosses, _hits, rects_hit, segs_cross
+
+
+COATED = r"ANODI|PLATE|PLATING|COAT|PAINT|ZINC|NICKEL|CHROM|GALVANI|PHOSPHAT"        # finishes that add thickness
+
+
+def plural(n, w):
+    return f"{n} {w}" + ("" if n == 1 else "es" if w.endswith("s") else "s")
+
+
+def segments(sh, layers):
+    """All straight pieces on the given layers, as an N x 4 array. The iso picture is left out."""
+    skip = [v["bbox"] for v in sh.views if v["name"] in ("iso", "exploded")]
+    out = []
+    for p in sh.prims:
+        if getattr(p, "layer", None) not in layers:
+            continue
+        if isinstance(p, Line):
+            q = [(p.x1, p.y1), (p.x2, p.y2)]
+        elif isinstance(p, Poly) and not p.fill:
+            q = p.pts + ([p.pts[0]] if p.closed else [])
+        elif isinstance(p, Arc) and not p.fill:
+            n = max(8, int((p.a1 - p.a0) / 8))
+            q = [(p.cx + p.r * math.cos(math.radians(p.a0 + (p.a1 - p.a0) * i / n)),
+                  p.cy + p.r * math.sin(math.radians(p.a0 + (p.a1 - p.a0) * i / n))) for i in range(n + 1)]
+        else:
+            continue
+        if any(b[0] <= q[0][0] <= b[2] and b[1] <= q[0][1] <= b[3] for b in skip):
+            continue
+        out += [(*a, *b) for a, b in zip(q, q[1:])]
+    return np.array(out, float).reshape(-1, 4)
+
+
+def _gap(p, S):
+    """Distance from a point to the nearest of these segments."""
+    a, d = S[:, :2], S[:, 2:] - S[:, :2]
+    t = np.clip(((p - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-12), 0, 1)
+    return float(np.hypot(*(a + t[:, None] * d - p).T).min())
+
+
+def check_sheet(sh, opts):
+    out = []
+
+    def add(level, rule, msg):
+        out.append(dict(sheet=sh.number, title=sh.title, page=sh.meta.get("sheet_no"), level=level, rule=rule, message=msg))
+    x0, y0, x1, y1 = sh.frame
+
+    # ---- legibility
+    texts = [(p, bounds([p])) for p in sh.prims if isinstance(p, Text)]
+    body = [(p, b) for p, b in texts if p.role not in ("zone",)]
+    for p, b in body:
+        if b[0] < x0 - .1 or b[1] < y0 - .1 or b[2] > x1 + .1 or b[3] > y1 + .1:
+            add("error", "inside-frame", f"text {p.s!r} runs outside the border")
+        bad = [c for c in p.s if not supported(c)]
+        if bad:
+            add("warning", "glyphs", f"text {p.s!r} has characters the drawing font lacks: {''.join(bad)}")
+    note = [(p, b) for p, b in body if p.role in ("dim", "note", "balloon", "datum", "label", "section")]
+    for i in range(len(note)):
+        for j in range(i):
+            (p, a), (q, b) = note[i], note[j]
+            if rects_hit(a, b, -0.35):
+                add("error", "text-overlap", f"{p.s!r} overlaps {q.s!r}")
+    for p, b in note:
+        if p.role != "note" and p.h < 1.8:
+            add("error", "text-height", f"text {p.s!r} is only {p.h:.1f} mm high")
+
+    # ---- layout
+    items = [(v["name"], v["bbox"]) for v in sh.views] + list(sh.blocks)
+    for i in range(len(items)):
+        n, b = items[i]
+        if b[0] < x0 - .6 or b[1] < y0 - .6 or b[2] > x1 + .6 or b[3] > y1 + .6:
+            add("error", "inside-frame", f"{n} runs outside the border")
+        for j in range(i):
+            m, c = items[j]
+            if rects_hit(b, c, -0.8):
+                add("error", "block-overlap", f"{n} overlaps {m}")
+    if not any(abs(sh.scale - s) < 1e-6 for s in SCALES):
+        add("warning", "standard-scale", f"scale {sh.scale:g} is not a standard scale")
+    vs = {v["name"]: v for v in sh.views}
+    f = vs.get("front")
+    if f:
+        for n, k in (("top", 0), ("bottom", 0), ("left", 1), ("right", 1)):
+            if n in vs and (abs(vs[n]["origin"][k] - f["origin"][k]) > .01 or vs[n]["scale"] != f["scale"]):
+                add("error", "view-alignment", f"{n} view is not aligned with the front view")
+        third = opts.projection == "third"
+        for n, k, sg in (("top", 1, 1), ("bottom", 1, -1), ("right", 0, 1), ("left", 0, -1)):
+            if n in vs:
+                d = (vs[n]["body"][k] + vs[n]["body"][k + 2] - f["body"][k] - f["body"][k + 2]) / 2
+                if d * sg * (1 if third else -1) <= 0:
+                    add("error", "projection", f"{n} view is on the wrong side for {opts.projection}-angle projection")
+
+    if sh.meta.get("kind") == "part" and sh.views:
+        big = max(max(v["body"][2] - v["body"][0], v["body"][3] - v["body"][1]) for v in sh.views if v["name"] in vs and v["name"] != "iso")
+        if big < 18:
+            add("error", "view-size", f"the largest view is only {big:.0f} mm on paper: use a larger scale or sheet")
+        elif big < 0.09 * sh.size[0]:
+            add("warning", "view-size", f"the largest view is only {big:.0f} mm on paper: consider a larger sheet")
+    if sh.meta.get("lanes", 0) > 9:
+        add("error", "crowding", f"{sh.meta['lanes']} stacked dimension lines on one side of a view")
+    ends = segments(sh, ("HATCH",)).reshape(-1, 1, 2)
+    if len(ends):
+        B = np.array([v["body"] for v in sh.views])
+        if not ((ends > B[:, :2] - .5) & (ends < B[:, 2:] + .5)).all(2).any(1).all():
+            add("error", "hatching", "hatch lines run outside of their view")
+    geo = segments(sh, ("VISIBLE",))
+    thin = segments(sh, ("DIM",))
+    boxes = [(p, b) for p, b in note if p.role in ("dim", "tag")]
+    if boxes:
+        R = np.array([(b[0] + .3, b[1] + .45, b[2] - .3, b[3] - .3) if not p.rot else (b[0] + .3, b[1] + .3, b[2] - .45, b[3] - .3) for p, b in boxes])
+        for k, n in enumerate(_hits(geo[:, :2], geo[:, 2:], R).sum(0)):
+            if n:
+                add("error", "text-on-geometry", f"{boxes[k][0].s!r} sits on the outline of the part")
+        for k, n in enumerate(_hits(thin[:, :2], thin[:, 2:], R).sum(0)):
+            if n:
+                add("warning", "text-on-line", f"a thin line runs through {boxes[k][0].s!r}")
+
+    # ---- leaders
+    L = [l for l in sh.leaders]
+    cross = sum(segs_cross(a[0], a[1], b[0], b[1]) for i, a in enumerate(L) for b in L[:i])
+    if cross:
+        add("warning", "leaders-cross", f"{cross} pair(s) of leaders cross")
+    over = sum(segs_cross(a[0], a[1], b, c) for a in L for b, c in sh.dimlines)
+    if over:
+        add("warning", "leaders-cross", f"{over} dimension line(s) are crossed by a leader")
+    drawn = segments(sh, ("VISIBLE", "SMOOTH", "HIDDEN", "THREAD"))
+    lost = [t for t in {l[0] for l in L if l[2] == "note"} if not len(drawn) or _gap(t, drawn) > 0.6]
+    if lost:
+        add("error", "leader-target", f"{plural(len(lost), 'leader')} end where the view shows no line: "
+            + ", ".join(f"x {a:.0f} y {b:.0f} mm" for a, b in sorted(lost)))
+    D = np.array([(*a, *b) for a, b in sh.dimlines], float).reshape(-1, 4)
+    n = int(np.triu(_crosses(D[:, :2], D[:, 2:], D)).sum())
+    if n:
+        add("warning", "dimensions-cross", f"{n} pair(s) of dimension lines cross")
+
+    # ---- dimensions
+    seen = Counter((d["axis"], d["value"], d["view"], d["kind"]) for d in sh.dims if d["kind"] == "linear")
+    for (ax, v, view, _), n in seen.items():
+        if n > 1:
+            add("warning", "duplicate-dimension", f"{ax} {v:g} is given {n} times in the {view} view")
+    have = [(d["axis"], d["value"]) for d in sh.dims]
+    for ax, val, what in sh.meta.get("required", []):
+        if not any(a == ax and abs(v - val) < 6e-3 for a, v in have):
+            add("error" if not sh.meta.get("limited") else "warning", "dimension-missing", f"no dimension for {what} {ax} {val:g}")
+    if sh.meta.get("limited"):
+        n = Counter(q["what"] for q in sh.meta.get("no_size", []))
+        add("warning", "limited-dimension", "complex shape: the sheet refers to the CAD model"
+            + (f" for {sum(n.values())} item(s): " + ", ".join(plural(k, w) for w, k in n.most_common()) if n else "")
+            + ". Issue the STEP file with the drawing")
+    for u in sh.meta.get("unplaced", []):
+        add("warning", "needs-view", f"given as a note, because there is no view or no room for it: {u}")
+    for u in sh.meta.get("buried", []):
+        add("warning", "needs-view", f"hidden in every view, a section would show it: {u}")
+    if sh.meta.get("kind") == "part" and opts.datums and not sh.datums:
+        add("warning", "datums", "no flat or cylindrical surface was suitable as a datum")
+    plan = sh.meta.get("plan") or {}
+    want = {**plan.get("datums", {}), **plan.get("round_datums", {}), **({"A": 0} if plan.get("axis_datum") else {})}
+    lost = sorted(set(want) - set(sh.datums)) if opts.datums else []
+    if lost:
+        add("warning", "datums", f"datum {', '.join(lost)} belongs to a surface that no view shows")
+    dup = [k for k, n in Counter(sh.datums).items() if n > 1]
+    if dup:
+        add("error", "datums", f"datum letter used twice: {', '.join(dup)}")
+
+    # ---- title block
+    if sh.meta.get("kind") == "part" and not sh.meta.get("material"):
+        add("warning", "material", "material is not specified")
+    said = " ".join([str(sh.meta.get("finish") or "")] + sh.meta.get("notes", [])).upper()
+    if sh.meta.get("kind") == "part" and re.search(COATED, str(sh.meta.get("finish") or "").upper()) and not re.search(r"(BEFORE|AFTER|PRIOR TO) ", said):
+        add("warning", "coating", "a coating is given, but not whether the sizes apply before or after it. Set the option `coating`")
+    if not opts.drawn_by or not opts.company:
+        add("warning", "title-block", "company or drawn-by field is empty")
+    for i in sh.issues:
+        add("error" if "no room for" in i and "balloon" not in i else "warning", "layout", i)
+    return out
+
+
+def check_set(sheets, asm, opts):
+    """Per-sheet checks plus agreement between the parts list, the balloons and the detail sheets."""
+    out = [f for s in sheets for f in check_sheet(s, opts)]
+
+    def add(level, rule, msg):
+        out.append(dict(sheet="SET", title="", page=None, level=level, rule=rule, message=msg))
+    nums = Counter(s.number + str(s.meta.get("sheet_no")) for s in sheets)
+    for n, k in nums.items():
+        if k > 1:
+            add("error", "sheet-number", f"sheet number {n} is used {k} times")
+    if any(s.bom for s in sheets):
+        listed = Counter(i for s in sheets for i in s.bom)
+        for p in asm.parts:
+            if listed[p.item] != 1:
+                add("error", "parts-list", f"item {p.item} ({p.name}) appears {listed[p.item]} times in the parts list")
+        if any(s.meta.get("expect_balloons") for s in sheets):
+            seen = {b for s in sheets for b in s.balloons}
+            for p in asm.parts:
+                if p.item not in seen:
+                    add("warning", "balloons", f"item {p.item} ({p.name}) has no balloon: it is hidden in the exploded view")
+            for b in seen - {p.item for p in asm.parts}:
+                add("error", "balloons", f"balloon {b} has no parts list row")
+    place = Counter((i.part.id, *(round(i.trsf.Value(r, c), 3) + 0.0 for r in (1, 2, 3) for c in (1, 2, 3, 4))) for i in asm.instances)
+    for p in asm.parts:
+        n = sum(k - 1 for (pid, *_), k in place.items() if pid == p.id)
+        if n:
+            add("warning", "same-place", f"item {p.item} ({p.name}) lies {n} time(s) exactly on another copy of itself: check the model and the quantity")
+    if opts.part_sheets:
+        drawn = {s.meta.get("part") for s in sheets}
+        for p in asm.parts:
+            if p.kind == "make" and p.id not in drawn:
+                add("error", "detail-missing", f"{p.name} is a made part without a detail drawing")
+    return out

@@ -1,0 +1,118 @@
+"""The checker must catch a bad sheet. Each test plants one fault in a good sheet and expects its rule."""
+import copy
+import math
+
+import numpy as np
+import pytest
+import solids as S
+from shapely.geometry import Polygon
+
+from mechdraw.canvas import Line, Text
+from mechdraw.projection import Curve, Projection, hatch_lines, tidy
+from mechdraw.qa import check_sheet
+from mechdraw.standards import Options
+from mechdraw.view import View
+
+
+@pytest.fixture(scope="module")
+def good():
+    sheet, _, opts = S.draw(S.plate())
+    assert not [f for f in check_sheet(sheet, opts) if f["level"] == "error"]
+    return sheet, opts
+
+
+def found(sheet, opts):
+    return {f["rule"] for f in check_sheet(sheet, opts) if f["level"] == "error"}
+
+
+@pytest.fixture
+def sheet(good):
+    return copy.deepcopy(good[0])
+
+
+def test_overlapping_text(sheet, good):
+    t = next(p for p in sheet.prims if isinstance(p, Text) and p.role == "dim")
+    sheet.add(copy.copy(t))
+    assert "text-overlap" in found(sheet, good[1])
+
+
+def test_text_outside_the_border(sheet, good):
+    sheet.add(Text(sheet.size[0] - 2, 100, "LOST", role="note"))
+    assert "inside-frame" in found(sheet, good[1])
+
+
+def test_text_on_the_outline_of_the_part(sheet, good):
+    t = next(p for p in sheet.prims if isinstance(p, Text) and p.role == "dim" and not p.rot)
+    sheet.add(Line(t.x - 20, t.y + t.h / 2, t.x + 20, t.y + t.h / 2, "VISIBLE"))
+    assert "text-on-geometry" in found(sheet, good[1])
+
+
+def test_missing_dimension(sheet, good):
+    sheet.dims = [d for d in sheet.dims if d["value"] != 88]
+    assert "dimension-missing" in found(sheet, good[1])
+
+
+def test_views_out_of_line(sheet, good):
+    v = next(v for v in sheet.views if v["name"] == "top")
+    v["origin"] = (v["origin"][0] + 1, v["origin"][1])
+    assert "view-alignment" in found(sheet, good[1])
+
+
+def test_datum_letter_used_twice(sheet, good):
+    sheet.datums.append("A")
+    assert "datums" in found(sheet, good[1])
+
+
+def test_planned_datum_without_a_letter(sheet, good):
+    sheet.datums.remove("A")
+    assert any(f["rule"] == "datums" and "datum A" in f["message"] for f in check_sheet(sheet, good[1]))
+
+
+def test_small_lettering(sheet, good):
+    sheet.add(Text(60, 60, "TINY", h=1.2, role="dim"))
+    assert "text-height" in found(sheet, good[1])
+
+
+def test_blocks_on_top_of_each_other(sheet, good):
+    sheet.blocks.append(("notes", next(b for n, b in sheet.blocks if n == "title block")))
+    assert "block-overlap" in found(sheet, good[1])
+
+
+def test_a_leader_that_ends_in_the_open(sheet, good):
+    _, elbow, _ = next(k for k in sheet.leaders if k[2] == "note")
+    sheet.leaders.append((elbow, elbow, "note"))
+    assert "leader-target" in found(sheet, good[1])
+
+
+def test_an_arrow_meets_the_part_of_a_circle_that_is_drawn():
+    corners = [(0, 0), (100, 0), (100, 60), (0, 60), (0, 0)]
+    half = Curve("arc", c=(85, 30), r=10, a0=100, a1=260)                 # the near side of this circle merges into the part
+    view = View("front", Projection(visible=[Curve("line", [a, b]) for a, b in zip(corners, corners[1:])] + [half]), 1.0, Options())
+    view.callout([((85, 30), 10)], ["Ø20"])
+    (tip, *_), = view.finish().leaders
+    assert math.dist(tip, (85, 30)) == pytest.approx(10)
+    assert 100 < math.degrees(math.atan2(tip[1] - 30, tip[0] - 85)) % 360 < 260
+
+
+def test_a_leader_keeps_off_the_arrows_of_a_cutting_plane():
+    round_part = Projection(visible=[Curve("arc", c=(0, 0), r=20)])
+    view = View("left", round_part, 1.0, Options())
+    view.cut_line(True, 0, "C", 1)
+    view.callout([((0, -20), 0)], ["NOTE"])
+    (tip, elbow, _), = view.finish().leaders
+    assert not (-1 < elbow[0] < 7 and abs(elbow[1] + 25) < 1)
+
+
+def test_hatching_outside_a_view(sheet, good):
+    x0, y0, x1, y1 = next(v["body"] for v in sheet.views if v["name"] == "front")
+    sheet.add(Line(x0, y0, x0 - 30, y0 - 30, "HATCH"))
+    assert "hatching" in found(sheet, good[1])
+
+
+def test_hatching_stops_at_the_edge_of_a_region_with_untidy_corners():
+    """Two corners a rounding error apart, as they come out of a section cut."""
+    e = 1.2e-14
+    region = Polygon([(129.54, -20.193), (118.11, -20.193 - e), (118.11, -20.193), (118.11, 54.737), (118.11 + 3 * e, 54.737 + 2 * e),
+                      (121.92 + 2 * e, 58.547), (121.92, 58.547 - 2 * e), (129.54, 58.547 - 2 * e), (129.54, -20.193 + e)])
+    lines = np.array(hatch_lines(tidy(region), 3, 45))
+    assert len(lines) > 20 and lines[..., 0].min() > 118.1 and lines[..., 0].max() < 129.55

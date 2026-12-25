@@ -1,0 +1,152 @@
+# Drafting rules
+
+The rules this generator follows, why they exist, and where they are enforced. "Check" names the rule in
+`mechdraw/qa.py` that reports a violation; "eye" means that only a person or an agent can judge it.
+Letters in brackets point to the sources in [`REFERENCE_PATTERNS.md`](REFERENCE_PATTERNS.md).
+
+The one sentence behind all of them: **a machinist who has only this sheet can make the part, and there is only one way
+to read it.**
+
+## 1. Sheet
+
+| Rule | How it is done here | Check |
+| --- | --- | --- |
+| Standard sheets with border, zones and centring marks | ISO A4 to A0, ANSI A to E. ISO zones count from the top left, ASME from the bottom right | inside-frame |
+| Title block bottom right, parts list stacked on top of it, revision table top right, notes in a free corner: bottom left for ISO, top left for ASME [N, G, S] | `frame.py`, `layout.py` | block-overlap |
+| Standard scales only | 50:1 … 1:500 from `standards.SCALES`. The largest scale that fits and passes the checks wins. More than 10:1 only for parts smaller than 4 mm | standard-scale |
+| Two line widths, about 2:1 [M] | Outlines 0.5 mm, everything else 0.18 to 0.25 mm. One step wider on A1 and larger | eye |
+| Text can be read on the print [N] | Capital height 2.5 mm on A4, 3 mm on A3, 3.5 mm on larger sheets | text-height |
+| One letter means one thing per sheet [N] | Views and details carry on after the datum letters. I, O, Q, S, X and Z are never used | datums |
+
+## 2. Views
+
+| Rule | How it is done here | Check |
+| --- | --- | --- |
+| As few views as define the part, and no fewer [E, M] | Each view must show a feature that no other view shows. A thin plate gets one view and a section | needs-view, eye |
+| The front view shows the most typical shape in the position of use | Outline, holes, steps and chamfers are scored for each side; the model's own "up" is kept. Turned parts lie on their side with the heavy end to the left, as in the lathe | eye |
+| Views line up and sit on the side that the projection method demands | First angle: the view from the right is on the left. Third angle: on the right. The symbol is in the title block | view-alignment, projection |
+| Hidden lines only where they add something [T] | Off as soon as a section shows the inside; on for simple parts with holes that no section cuts | eye |
+| No tangent edges [T] | Off. Option `tangent_edges` | eye |
+| A picture helps the reader | Shaded isometric view, upper right, at most a third of the sheet width | eye |
+
+## 3. Sections and details
+
+| Rule | How it is done here | Check |
+| --- | --- | --- |
+| Section through the axis when there are bores, counterbores or pockets | The plane that passes through the most hidden features. The cutting line is drawn on the neighbouring view, with arrows and letters | eye |
+| Flats, keyways and splines on a shaft are shown in a cross-section | A free section beside the view. The depth is measured from the opposite side of the shaft, because that is how it is measured in the shop | eye |
+| Small features get an enlarged detail | Tooth forms and anything too small to read; 1.5 to 10 times the scale of the sheet | view-size |
+| Shafts, screws, nuts, keys, pins and washers are not sectioned [S, M] | They stay whole in assembly sections | eye |
+| Neighbouring parts have different hatching [S, M] | Greedy colouring over angle and spacing. Thin parts are filled black. Hatching never leaves the cut area | hatching, eye |
+
+## 4. Datums
+
+Datums say where the part is held and where measuring starts. They matter even without tolerances, because they fix the
+origin of every dimension.
+
+| Rule | How it is done here | Check |
+| --- | --- | --- |
+| A is the surface with the best support, B the next, C the last [N, M] | A is the largest flat outside face. Then comes the main bore, if one is the origin of an axis, then the other faces by size | datums |
+| Datums are surfaces that do a job in the assembly [G] | `mates.py` compares the parts. A bore or seat that carries a bearing comes first, then one that fits another part. `plan.mates` in the manifest names the partner | eye |
+| Symmetric and round parts are dimensioned from their centre [N] | No side face qualifies when the outline is round: then the main bore or boss is the origin | datums |
+| On turned parts A is the axis, B a shoulder or end face | The axis of the diameter that mates. Without an assembly: two equal seats either side of a shoulder, else the longest cylinder | datums |
+| The letter shows whether an axis or a surface is meant [G] | On the diameter dimension in line with its arrows, or on the size note of the bore: the axis. On a face or its extension line: the surface | eye |
+| The letter points at the datum itself [G] | The leader ends on the circle of the datum diameter. A bore that no view shows round gets its letter at the wall in the section, or in its row of the hole table | datums |
+
+## 5. Dimensions
+
+| Rule | How it is done here | Check |
+| --- | --- | --- |
+| Every feature has a size and a location, each given once [T, E] | Sizes and positions come from recognised features of the solid | dimension-missing, duplicate-dimension |
+| A hole is located in the view where it looks round [T, E] | Even when a hole in another face lines up with it and has the same coordinate | eye |
+| Baseline from the datum, no chains [T, E] | Chains add up their errors. Ordinate dimensions replace baseline ones when a side would get too crowded | crowding |
+| Dimension the view that shows the shape, not a hidden line [T, E] | A feature is dimensioned only in a view, section or detail in which it is visible. A hole that opens to the back belongs to the back view. If no planned view shows it, the opposite view is added, then a section wall is used, and the last resort is the note `HIDDEN IN ALL VIEWS` | needs-view |
+| Outside the outline, on the side nearest to the feature, shortest nearest to the part | First line 10 mm from the part, then every 6 to 7.5 mm [H]. Lanes grow outwards, so that dimension lines never cross | text-on-geometry, dimensions-cross |
+| Overall sizes are always there | In parentheses (reference) when they follow from other dimensions [T] | dimension-missing |
+| Pairs that are symmetric about a centre datum need one dimension | The distance across, centred on the axis | eye |
+| Sizes that belong together stand together | Both sides of a rib or a groove are located in the same view | eye |
+| Numbers are clean | Trailing zeros are dropped on metric sheets and kept on inch sheets | eye |
+| Text never touches a line, an outline or other text | A number slides along its dimension line, moves to the other end, or takes the next lane | text-overlap, text-on-line, text-on-geometry |
+| ISO: text above the line, turned with it. ASME: text in the broken line, always horizontal [M] | `standard` option | eye |
+
+**When there is too much to say.** Complex printed or cast parts cannot be fully dimensioned on paper. The generator keeps
+overall sizes, datums, holes and interfaces, leaves secondary locations to the CAD model, and prints the note
+`LIMITED-DIMENSION DRAWING: GEOMETRY NOT DIMENSIONED HERE IS DEFINED BY THE CAD MODEL`. This is what professional
+drawings of such parts do [J]. The checker reports it as `limited-dimension` and says what kind of features it is about.
+`manifest.json` lists each one under `no_size`, so that you can add a size by hand (`dims`, see
+[`PLAN_OVERRIDES.md`](PLAN_OVERRIDES.md)).
+
+## 6. Holes, slots, rounds and chamfers
+
+| Rule | Example | Notes |
+| --- | --- | --- |
+| Round features take Ø, arcs below half a circle take R [T] | `Ø61.8`, `4X R10` | |
+| Equal features are grouped with a number, not with "TYP" [T, E] | `4X Ø9 THRU` | Counted on the whole part |
+| Counterbores and countersinks in one callout | `4X Ø9 THRU` / `⌴ Ø15 ↧9` | Depth symbol before the depth. Bores with several steps list each step from the open face |
+| Blind depth is the depth of the full diameter [M] | `Ø1.2 ↧1.5` | The drill point is not included. A rounded floor is: the depth runs to the flat of the floor, and the rounding gets its own `R` |
+| `THRU` only when the bore leaves the material | `2X Ø23 ↧1.7` / `1 EACH END` | A hole in the wall of a hollow part is `THRU`. A lip in front of a closed recess is not: it gets its depth |
+| Ring grooves in a face | `GROOVE Ø1.302 TO Ø1.504 ↧.052` | Inside and outside diameter, then the depth [T] |
+| Recesses inside a bore | `Ø24 X 14 LONG` at the wall in the section, with its distance from the datum | Without a section the note says `INSIDE Ø24 X 14 LONG` |
+| Holes on a circle | `6X Ø6.6 THRU` / `EQ SP ON Ø79 PCD` | Only when something round is concentric with it. Four holes in a square get linear dimensions |
+| Holes on both sides | `6 EACH END`, `BOTH ENDS`, `NEAR SIDE`, `FAR SIDE` | Different counterbores at the two ends are told apart. A blind pattern that exists only on the far side gets its own view |
+| Threads | `12X M6 X 1 ↧14` | Only when a screw of the assembly sits in the hole, and always with a note to confirm it |
+| Many holes | Hole table with tags A1, A2, B1 … and X, Y from a marked origin [T] | From 9 holes and 11 different coordinates. When the table would fill the sheet (about 100 rows on A3), sizes and counts are given, only the largest holes are located, and the sheet refers to the CAD model |
+| Slots | `2X SLOT 9 X 22 THRU` | Width by overall length, located by the centre |
+| Chamfers | `2X 1.5 X 45°`, `1 X 45° ALL AROUND` | The short form only for 45° [T]. The number counts cuts, not faces: a chamfer that goes on around rounded corners is one, and one that closes a ring is `ALL AROUND`. Chamfers inside a bore count as well; at a small hole they stand in the callout of the hole, as a countersink |
+| Other cones | `.100 X 20°`, `Ø20 TO Ø14 X 12 LONG` | A narrow cone by its length and angle to the axis, a long one by its two diameters [T] |
+| Round notches across a wall | `4X R.130 X .060 DEEP` | Radius and depth from the end face [T] |
+| Engraved lettering | no callouts | It falls apart into bores below 0.1 mm. The sheet refers to the CAD model for it |
+| Teeth and splines | `10X PROFILE EQ SP` / `ROOT Ø7.14` / `FORM PER CAD MODEL` | With an enlarged detail that shows flank angle and radii |
+| Stars and lobes made of arcs and lines | `5X R.094 CENTERED ON Ø.875` / `5X R.094 CENTERED ON Ø.750` / `JOINED BY TANGENT LINES` | Only when these lines describe the whole outline. Otherwise the form is left to the CAD model |
+| Hexagon | `HEX 8 A/F` | Across flats. `HEX SOCKET` with a depth when it is internal |
+
+## 7. Leaders
+
+- They end with an arrow on an edge, or a dot on a surface.
+- 30 to 75 degrees, never horizontal or vertical, never along the hatching [M, E].
+- They do not cross each other, and cross a dimension line only when there is no other way. Check: leaders-cross.
+- A radial leader points at the centre of the circle [M].
+- The arrow ends on a line that is drawn. Where a round end merges into the rest of the part, only the arc that can be
+  seen carries the arrow. Check: leader-target.
+- A leader never meets the arrow of a cutting plane, or the two read as one.
+- A flag note has its number in a triangle, in the list of notes and at the end of a leader on the part [T].
+
+## 8. Assembly drawing
+
+- Fewest views that explain how it works: front, side, top and a picture [M].
+- A section replaces the front view when one plane explains at least a third of the parts and leaves the outline whole.
+- Every part of the model is there, once, at its own place. Two copies at the same place are a mistake in the model. Check:
+  same-place.
+- Only the sizes that someone needs to install the product: overall sizes, the main group of free mounting holes or slots with
+  its distances or bolt circle, diameter and height of a shaft that sticks out [T].
+- All of them stand in parentheses, with a note that says why: the detail sheets control the sizes [T]. No other part
+  dimension appears here [S].
+
+## 9. Exploded view and parts list
+
+- Parts move apart along the axis on which they are assembled, in assembly order, with thin phantom lines [S, I]. Parts that
+  share screws move along those screws.
+- More than 70 parts: subassemblies move as one, and each subassembly that hides items gets its own exploded sheet.
+- An item that stays hidden behind others gets one more view from another side, such as `SEEN FROM BELOW`. Check: balloons.
+- Every item has one balloon, and every balloon has a row. Check: balloons, parts-list.
+- Balloons stand in rows and columns outside the picture, leaders short and never crossing [M].
+- Columns: item, quantity, part number, description, material. Made parts come first, biggest first. Bought parts say
+  `PURCHASED` [S].
+- Standard parts get no detail drawing; every other part gets one [S]. Check: detail-missing.
+
+## 10. Notes and title block
+
+- Notes are capitals, numbered from the top, and only say what the views cannot show [N].
+- General notes hold what applies everywhere: units, projection, sharp edges, "do not scale" [T].
+- Material and mass are stated per part. Mass is only calculated when the density of the material is known. Check: material.
+- When a part gets a coating that adds thickness, the sheet says whether the sizes hold before or after it [T, P]. Option
+  `coating`. Check: coating.
+- The first row of the revision table is `INITIAL RELEASE` [N].
+- Company and drawn-by are filled in, and every sheet number occurs once. Check: title-block, sheet-number.
+- Only characters that the drawing font has. Check: glyphs.
+- When a sheet cannot be drawn at all, the rest of the set is still made and the report says why. Check: generation-failed.
+
+## 11. Left out on purpose
+
+Tolerances, fits, geometric tolerances and surface texture per face. The title block says so. The plan for adding them is in
+[`ROADMAP.md`](ROADMAP.md).

@@ -1,0 +1,27 @@
+[project]
+name = "mechdraw"
+description = "Turns a STEP assembly into a complete set of engineering drawings"
+readme = "README.md"
+requires-python = ">=3.11"
+dynamic = ["version", "dependencies"]
+
+[project.scripts]
+mechdraw = "mechdraw.cli:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["mechdraw", "mechdraw.web"]
+
+[tool.setuptools.dynamic]
+version = { attr = "mechdraw.__version__" }
+dependencies = { file = ["requirements.txt"] }
+
+[tool.setuptools.package-data]
+mechdraw = ["fonts/*"]
+"mechdraw.web" = ["static/*", "static/fonts/*", "static/vendor/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
