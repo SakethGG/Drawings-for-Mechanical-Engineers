@@ -147,7 +147,8 @@ def section_scene(items, axis, value, frame, target=1800, keep=None):
     """
     sign = 1 if frame[0][axis] > 0 else -1
     kept, cut, whole = [], [], []
-    for it in items:
+    for n, it in enumerate(items):
+        it["n"] = n
         b = bbox(it["shape"])
         lo, hi = b[axis], b[axis + 3]
         front, back = (hi, lo) if sign > 0 else (lo, hi)
@@ -164,7 +165,7 @@ def section_scene(items, axis, value, frame, target=1800, keep=None):
     hatches, mask = [], []
     for it, (pr, pg, m) in zip(cut, res):
         if pr is not None:
-            kept.append(dict(shape=None, mesh=m, key=None, proj=pr))
+            kept.append(dict(shape=None, mesh=m, key=None, proj=pr, n=it["n"]))
             if pg is not None:
                 hatches.append((it["part"], pg))
     for pr, pg, m in res[len(cut):]:
@@ -175,5 +176,6 @@ def section_scene(items, axis, value, frame, target=1800, keep=None):
         hatches = [(k, tidy(g.difference(m))) for k, g in hatches]
         hatches = [(k, g) for k, g in hatches if g.area > 1e-6]
     pr, pic = scene(kept, frame, target, keep=keep)
+    pic["ID"] = np.append(np.array([it["n"] for it in kept], int), -1)[np.where(pic["ID"] < 0, len(kept), pic["ID"])]      # numbered like the items
     pr.hatches = hatches
     return pr, pic

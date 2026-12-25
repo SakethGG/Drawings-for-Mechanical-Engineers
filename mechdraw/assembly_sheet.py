@@ -26,6 +26,7 @@ HATCH = [(45, 3.0), (135, 3.0), (45, 1.8), (135, 1.8), (30, 2.4), (150, 2.4), (6
 
 
 MANY = 70                        # more loose bodies than this in one exploded view cannot be read
+MARKED = 20                                      # up to so many items also get their number on the section
 # Other sides to look from when an item stays hidden in the usual exploded view.
 OTHER_SIDES = {"iso_below": "BELOW", "iso_left": "THE LEFT", "iso_back": "BEHIND", "iso_below_back": "BELOW AND BEHIND"}
 
@@ -157,7 +158,7 @@ class AsmSheets:
             if v == "front" and o.sections:
                 self.at = self._plane()
             if v == "front" and self.at is not None:
-                self.proj[v], _ = section_scene(
+                self.proj[v], self.cut_pic = section_scene(
                     [dict(part=i.part.id, shape=s, mesh=m, key=k, cut=self._cuttable(i.part)) for i, s, m, k in
                      zip(self.asm.instances, self.shapes, self.mesh, self.keys)], 2, self.at, FRAMES[v],
                     keep=self.cache.setdefault(v, {}))
@@ -274,8 +275,10 @@ class AsmSheets:
                     if abs(fr[0][ax]) > .5:
                         if r * s > 3:
                             v.center_mark(project(p, fr), r)
-                    elif n == "front" and self.at is not None and (ax == 2 or abs(c[1] - self.at) < 0.06):
-                        v.center_line(project(p, fr), project(q, fr))
+                    elif abs(c[1] - self.at) < 0.06 if n == "front" and self.at is not None and ax != 2 else r >= 0.1 * max(S):
+                        v.center_line(project(p, fr), project(q, fr))      # screws in the plane of the section, shafts in all views
+            if self.at is not None and not with_bom and len(self.asm.parts) <= MARKED:
+                self._balloons(F, self.cut_pic, beside=True)
             for v in views.values():
                 v.finish()
                 v.dropped = [t for t in v.dropped if not t.startswith("(")]      # a reference note may be left out
@@ -347,8 +350,10 @@ class AsmSheets:
         return n + [str(t).upper() for t in self.opts.notes]
 
     # ------------------------------------------------------------ balloons
-    def _balloons(self, V, pic, idx=None, only=None):
-        """One balloon per item, lined up in columns and rows around the view, leaders never crossing."""
+    def _balloons(self, V, pic, idx=None, only=None, beside=False):
+        """One balloon per item, lined up in columns and rows around the view, leaders never crossing.
+        beside: the view has dimensions. The balloons stand between them and the parts, so that no leader crosses a dimension
+        line, and items that are not to be seen are left out."""
         ID, lo, px = pic["ID"], pic["lo"], pic["px"]
         inst = [self.asm.instances[k] for k in idx] if idx is not None else self.asm.instances
         tg = {}
@@ -369,16 +374,19 @@ class AsmSheets:
                     best = (sc, q)
             if best:
                 tg[p.item] = V.P(best[1])
-            else:
+            elif not beside:
                 V.dropped.append(f"balloon {p.item} (part not visible in this view)")
         h = V.h
         R = h * 1.35 if max([p.item for p in self.asm.parts] + [0]) < 100 else h * 1.6
         x0, y0, x1, y1 = V.body
-        off, gap = 9 + R, 2 * R + 2.2
+        off, gap, sides_ = 9 + R, 2 * R + 2.2, ("left", "right", "top", "bottom")
+        ends = {k: {round(q, 1) for a in ((1, 3) if k in ("left", "right") else (0, 2)) for q in [V.body[a]]} for k in sides_}
+        busy = {k: 60 * any(round(d[e], 1) not in ends[k] for d in V.linear[k] for e in ("a", "b")) for k in sides_}      # extension lines inside
         sides = {"left": [], "right": [], "top": [], "bottom": []}
         cap = {"left": (y1 - y0 + 2 * off) / gap, "right": (y1 - y0 + 2 * off) / gap, "top": (x1 - x0) / gap, "bottom": (x1 - x0) / gap}
         for it, (x, y) in sorted(tg.items(), key=lambda t: min(t[1][0] - x0, x1 - t[1][0], t[1][1] - y0, y1 - t[1][1])):
-            c = sorted(((x - x0, "left"), (x1 - x, "right"), ((y1 - y) * 1.15, "top"), ((y - y0) * 1.15, "bottom")))
+            c = sorted(((x - x0 + busy["left"], "left"), (x1 - x + busy["right"], "right"),
+                        ((y1 - y) * 1.15 + busy["top"], "top"), ((y - y0) * 1.15 + busy["bottom"], "bottom")))
             s = next((k for _, k in c if len(sides[k]) < int(cap[k])), c[0][1])
             sides[s].append((it, x, y))
         slots = []
@@ -397,6 +405,8 @@ class AsmSheets:
                 if not mv:
                     break
             fx = {"left": x0 - off, "right": x1 + off, "top": y1 + off, "bottom": y0 - off}[s]
+            if beside and items:
+                V.reserve[s] = max(V.reserve[s], off + R - 4)
             slots += [[(fx, q + 4) if vert else (q + (5 if q > (x0 + x1) / 2 else -5), fx), t] for q, t in zip(pos, items)]
         from .view import segs_cross
         for _ in range(30):                              # swap any two balloons whose leaders cross

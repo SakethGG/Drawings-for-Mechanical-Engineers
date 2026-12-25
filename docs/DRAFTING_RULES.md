@@ -122,7 +122,9 @@ drawings of such parts do [J]. The checker reports it as `limited-dimension` and
 ## 8. Assembly drawing
 
 - Fewest views that explain how it works: front, side, top and a picture [M].
-- A section replaces the front view when one plane explains at least a third of the parts and leaves the outline whole.
+- A section replaces the front view when one plane explains at least a third of the parts and leaves the outline whole. The parts
+  that it cuts carry their item numbers there, so that the reader need not go to the exploded view to know them.
+- The axes of shafts are drawn in all views.
 - Every part of the model is there, once, at its own place. Two copies at the same place are a mistake in the model. Check:
   same-place.
 - Only the sizes that someone needs to install the product: overall sizes, the main group of free mounting holes or slots with
