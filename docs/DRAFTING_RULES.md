@@ -34,6 +34,7 @@ to read it.**
 | Rule | How it is done here | Check |
 | --- | --- | --- |
 | Section through the axis when there are bores, counterbores or pockets | The plane that passes through the most hidden features. The cutting line is drawn on the neighbouring view, with arrows and letters | eye |
+| Every cut face is hatched, and no line runs across it | Nothing stands in front of a cut face, so a line inside it is a mistake of the kernel and is removed | empty-section, line-in-section |
 | Flats, keyways and splines on a shaft are shown in a cross-section | A free section beside the view. The depth is measured from the opposite side of the shaft, because that is how it is measured in the shop | eye |
 | Small features get an enlarged detail | Tooth forms and anything too small to read; 1.5 to 10 times the scale of the sheet | view-size |
 | Shafts, screws, nuts, keys, pins and washers are not sectioned [S, M] | They stay whole in assembly sections | eye |

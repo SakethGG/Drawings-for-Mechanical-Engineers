@@ -172,3 +172,17 @@ def star(n=5, big=30, small=16, r=2):
 def shaft():
     """Two bearing seats of 20 either side of a 30 shoulder, and one 12 end."""
     return fuse(cyl(20, 25, (0, 0, 0), "x"), cyl(30, 40, (25, 0, 0), "x"), cyl(20, 18, (65, 0, 0), "x"), cyl(12, 30, (83, 0, 0), "x"))
+
+
+# ---- parts in the style of textbook exercises
+def ring(n, pcd, start=0.0):
+    """Points on a pitch circle."""
+    return [(pcd / 2 * math.cos(math.radians(start + 360 * i / n)), pcd / 2 * math.sin(math.radians(start + 360 * i / n))) for i in range(n)]
+
+
+def hub():
+    """Flange Ø140 x 19 with a hub Ø70, a Ø38 bore, a fillet of 3 between them and four holes on Ø108."""
+    s = rounded(fuse(cyl(140, 19, axis="x"), cyl(70, 54, axis="x")), 3, lambda p: abs(p[0] - 19) < 1e-6 and abs(math.hypot(p[1], p[2]) - 35) < 1e-3)
+    return cut(s, cyl(38, 54, axis="x"), *(cyl(13, 19, (0, y, z), "x") for y, z in ring(4, 108)))
+
+

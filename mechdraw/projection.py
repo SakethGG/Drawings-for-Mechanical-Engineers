@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from OCP.BRep import BRep_Builder
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.BRepLib import BRepLib
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -22,9 +22,12 @@ from OCP.gp import gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.HLRAlgo import HLRAlgo_Projector
 from OCP.HLRBRep import (HLRBRep_Algo, HLRBRep_HLRToShape, HLRBRep_PolyAlgo,
                          HLRBRep_PolyHLRToShape)
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED, TopAbs_WIRE
+from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED, TopAbs_SOLID, TopAbs_VERTEX, TopAbs_WIRE
 from OCP.TopLoc import TopLoc_Location
+from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Compound
+from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
 from shapely import make_valid, set_precision
 from shapely.geometry import LineString, MultiLineString, Polygon
 from shapely.ops import unary_union
@@ -364,7 +367,42 @@ def shifted(shape, v):
 
 def cut_front(shape, axis, value, sign):
     """Remove the material on the viewer's side of the plane axis=value. sign=+1: viewer at +axis."""
-    b = bbox(shape)
+    b, end = bbox(shape), axis + 3 if sign > 0 else axis
+    away = abs(b[end] - value)
+    uncut = lambda s: abs(bbox(s)[end] - value) > 0.5 * away
+    out = _cut(shape, axis, value, sign, b)
+    if away < 0.05 or not b[axis] < value < b[axis + 3] or not uncut(out):
+        return out
+    # The kernel hands back the whole body when two faces inside it touch along a line, such as a slot that just reaches a bore.
+    # Taken apart at that line first, both pieces can be cut. Then they are joined again.
+    for k, at in _contacts(shape):
+        if k == axis or not b[k] + 0.01 < at < b[k + 3] - 0.01:
+            continue
+        try:
+            half = [_cut(_cut(shape, k, at, s, b), axis, value, sign, b) for s in (1, -1)]
+            if any(uncut(h) or not any(True for _ in explore(h, TopAbs_SOLID)) for h in half):
+                continue
+            u = ShapeUpgrade_UnifySameDomain(BRepAlgoAPI_Fuse(*half).Shape(), True, True, True)
+            u.Build()
+            BRepLib.EncodeRegularity_s(u.Shape())        # else lines between tangent faces would count as edges
+            return u.Shape()
+        except Exception:
+            continue
+    return out
+
+
+def _contacts(shape):
+    """[(axis, position)] of the lines along which more than two faces of a body meet."""
+    m, out = TopTools_IndexedDataMapOfShapeListOfShape(), []
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, m)
+    for i in range(1, m.Extent() + 1):
+        if m.FindFromIndex(i).Size() > 2:
+            b = bbox(m.FindKey(i))
+            out += [(k, round((b[k] + b[k + 3]) / 2, 6)) for k in range(3) if b[k + 3] - b[k] < 1e-3]
+    return list(dict.fromkeys(out))
+
+
+def _cut(shape, axis, value, sign, b):
     pad = max(b[i + 3] - b[i] for i in range(3)) * 0.1 + 5
     lo = [b[i] - pad for i in range(3)]
     hi = [b[i + 3] + pad for i in range(3)]
@@ -432,19 +470,26 @@ def cut_and_project(shape, axis, value, frame, hidden=False, exact=None, mesh_fl
     rest, polys = [], []
     # One solid at a time: multi-body parts such as bearings may touch or overlap inside.
     for s in list(explore(shape, TopAbs_SOLID)) or [shape]:
-        try:
-            c = cut_front(s, axis, value, sign)
-        except Exception:
-            c = s
+        b = bbox(s)
+        inside = b[axis] + 0.02 < value < b[axis + 3] - 0.02
+        for nudge in (0, 0.01, -0.01) if inside else (0,):       # a plane through a point where two holes touch can lose the cut face
+            try:
+                c = cut_front(s, axis, value + nudge, sign)
+            except Exception:
+                c = s
+            pg = cut_faces(c, axis, value + nudge, frame)
+            if pg is not None:
+                break
         if any(True for _ in explore(c, TopAbs_SOLID)):
             rest.append(c)
-            pg = cut_faces(c, axis, value, frame)
             if pg is not None:
                 polys.append(pg)
     if not rest:
         return None, None, None
     c = compound(rest) if len(rest) > 1 else rest[0]
     pr = hlr(c, frame, hidden, exact)
+    if polys:
+        clear_inside(pr, tidy(unary_union(polys)))
     m = None
     if mesh_floor:
         from .raster import mesh
@@ -462,6 +507,25 @@ def section(key, shape, axis, value, frame, hidden=False, timeout=60):
         raise RuntimeError("the cutting plane misses the part")
     pr.hatches = [(key, pg)] if pg is not None else []
     return pr
+
+
+def clear_inside(pr, cut):
+    """Nothing stands in front of a cut face, so a visible line inside it is a slip of the kernel. Such lines are taken out."""
+    x0, y0, x1, y1 = cut.bounds
+    eps = max(0.01, 0.004 * max(x1 - x0, y1 - y0))       # more than the round edges of the region differ from true arcs
+    core = cut.buffer(-eps)
+    for name in ("visible", "smooth"):
+        out = []
+        for k in getattr(pr, name):
+            g = LineString(k.points())
+            if not g.intersects(core) or g.intersection(core).length < 2 * eps:
+                out.append(k)
+                continue
+            for q in getattr(g.difference(core), "geoms", [g.difference(core)]):
+                if q.geom_type == "LineString" and q.length > 3 * eps:
+                    p = list(q.coords)
+                    out.append(Curve("line" if len(p) == 2 else "poly", p))
+        setattr(pr, name, out)
 
 
 def clip_circle(pr, c, r):

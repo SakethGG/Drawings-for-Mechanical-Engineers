@@ -84,6 +84,27 @@ def test_a_leader_that_ends_in_the_open(sheet, good):
     assert "leader-target" in found(sheet, good[1])
 
 
+@pytest.fixture(scope="module")
+def cut_sheet():
+    sheet, plan, opts = S.draw(S.hub())
+    assert plan.sections and not [f for f in check_sheet(sheet, opts) if f["level"] == "error"]
+    return sheet, opts
+
+
+def test_a_section_without_hatching(cut_sheet):
+    sheet = copy.deepcopy(cut_sheet[0])
+    sheet.prims = [p for p in sheet.prims if getattr(p, "layer", "") != "HATCH"]
+    assert "empty-section" in found(sheet, cut_sheet[1])
+
+
+def test_a_line_across_a_cut_face(cut_sheet):
+    sheet = copy.deepcopy(cut_sheet[0])
+    h = max((p for p in sheet.prims if getattr(p, "layer", "") == "HATCH"), key=lambda p: math.hypot(p.x2 - p.x1, p.y2 - p.y1))
+    x, y = (h.x1 + h.x2) / 2, (h.y1 + h.y2) / 2
+    sheet.add(Line(x, y - 4, x, y + 4, "VISIBLE"))
+    assert "line-in-section" in found(sheet, cut_sheet[1])
+
+
 def test_an_arrow_meets_the_part_of_a_circle_that_is_drawn():
     corners = [(0, 0), (100, 0), (100, 60), (0, 60), (0, 0)]
     half = Curve("arc", c=(85, 30), r=10, a0=100, a1=260)                 # the near side of this circle merges into the part

@@ -53,6 +53,16 @@ def _gap(p, S):
     return float(np.hypot(*(a + t[:, None] * d - p).T).min())
 
 
+def _through(H, V, inside=0.6):
+    """Outlines that run through hatch lines. Hatching ends at an outline, so none may cross it in between."""
+    d = H[:, 2:] - H[:, :2]
+    n = np.hypot(*d.T)
+    H, u = H[n > 2.5 * inside], (d / np.maximum(n, 1e-9)[:, None])[n > 2.5 * inside]
+    if not len(H) or not len(V):
+        return 0
+    return int(_crosses(H[:, :2] + inside * u, H[:, 2:] - inside * u, V).any(0).sum())
+
+
 def check_sheet(sh, opts):
     out = []
 
@@ -118,6 +128,18 @@ def check_sheet(sh, opts):
         if not ((ends > B[:, :2] - .5) & (ends < B[:, 2:] + .5)).all(2).any(1).all():
             add("error", "hatching", "hatch lines run outside of their view")
     geo = segments(sh, ("VISIBLE",))
+    if sh.meta.get("kind") == "part":
+        cut = (sh.meta.get("plan") or {}).get("sections") or {}
+        for v in sh.views:
+            if not (v.get("label") or "").startswith("SECTION") and v["name"] not in cut:
+                continue
+            b, at = v["body"], ends.reshape(-1, 4)
+            H = at[((at[:, :2] > [b[0] - .5, b[1] - .5]) & (at[:, :2] < [b[2] + .5, b[3] + .5])).all(1)]
+            if not len(H):
+                add("error", "empty-section", f"{v['label'] or 'the ' + v['name'] + ' view'} shows no cut face: the hatching is missing")
+            n = _through(H, geo)
+            if n:
+                add("error", "line-in-section", f"{plural(n, 'outline')} run across the hatching of {v['label'] or 'the ' + v['name'] + ' view'}")
     thin = segments(sh, ("DIM",))
     boxes = [(p, b) for p, b in note if p.role in ("dim", "tag")]
     if boxes:
