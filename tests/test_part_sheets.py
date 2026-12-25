@@ -41,7 +41,8 @@ def test_every_hole_has_size_count_and_place(plate):
     sheet, plan, opts = plate
     text = S.words(sheet, "dim")
     assert "4X Ø6.6 THRU" in text and "⌴ Ø11 ↧6" in text and "SLOT 8 X 30 THRU" in text and "Ø10 ↧7" in text
-    assert {("x", 12), ("x", 88), ("x", 50), ("y", 12), ("y", 48), ("y", 30)} <= places(sheet, "front")
+    # The first hole is located from the datum, the second one from the first: the distance between them is what has to fit.
+    assert {("x", 12), ("x", 76), ("x", 50), ("y", 12), ("y", 36), ("y", 30)} <= places(sheet, "front")
     assert not sheet.meta["unplaced"] and not sheet.meta["buried"] and not errors(sheet, opts)
 
 
@@ -69,7 +70,7 @@ def test_shaft_is_one_view_with_diameters_and_a_bearing_seat_datum(shaft):
     assert plan.turned and [v["name"] for v in sheet.views] == ["front", "iso"]
     assert {"2X Ø20", "Ø30", "Ø12"} <= set(S.words(sheet, "dim"))
     assert plan.describe()["axis_datum"] == 20                                     # the seats, not the larger shoulder
-    assert {("x", 25), ("x", 65), ("x", 83), ("x", 113)} <= places(sheet, "front")
+    assert {("x", 25), ("x", 40), ("x", 83), ("x", 113)} <= places(sheet, "front")          # the collar is 40 long, 25 from the end
     assert not errors(sheet, opts)
 
 
@@ -136,7 +137,7 @@ def test_a_plate_with_hundreds_of_holes_stays_readable():
     words = S.words(sheet, "dim")
     assert "256X Ø2 THRU" in words and "4X Ø6 THRU" in words and not errors(sheet, opts)
     assert not any("HOLE TABLE" in w for w in S.words(sheet)) and any("LIMITED-DIMENSION" in w for w in S.words(sheet))
-    assert {"8", "192", "112"} <= set(words) and len(sheet.dims) < 20
+    assert {"8", "184", "104"} <= set(words) and len(sheet.dims) < 20
 
 
 def test_engraved_lettering_is_left_to_the_cad_model():
@@ -157,7 +158,8 @@ def test_plan_overrides_reach_the_drawing():
     plan = {"views": ["front", "top"], "section": False, "origin": {"x": 100}, "notes": ["Mask the slot"], "scale": "1:2"}
     sheet, p, _ = S.draw(S.plate(), parts={"P001": {"plan": plan}})
     assert [v["name"] for v in sheet.views] == ["front", "top", "iso"] and not p.sections
-    assert ("x", 88) in places(sheet, "front") and p.origin[0] == 100 and sheet.scale == 0.5
+    assert p.origin[0] == 100 and sheet.scale == 0.5
+    assert {(100 - 12) * 0.5, 100 * 0.5} in [set(d["at"]) for d in sheet.dims if d["view"] == "front" and d["value"] == 12 and d["axis"] == "x"]
     assert any("MASK THE SLOT" in w for w in S.words(sheet, "note"))
 
 
@@ -166,7 +168,7 @@ def test_datums_can_be_chosen():
     sheet, p, opts = S.draw(S.plate(), parts={"P001": {"plan": {"datums": want}}})
     d = p.describe()
     assert sorted(sheet.datums) == ["A", "B", "C"] and d["datums"]["A"]["at"] == 20 and d["round_datums"]["B"]["diameter"] == 10
-    assert ("x", 88) in places(sheet, "front") and ("x", 12) in places(sheet, "front") and p.origin[0] == 100
+    assert ("x", 76) in places(sheet, "front") and ("x", 12) in places(sheet, "front") and p.origin[0] == 100
     assert not errors(sheet, opts)
     for bad, hint in (({"A": {"axis": "z", "at": 3}}, "0, 7, 14, 20"), ({"A": {"diameter": 9}}, "6.6, 10, 11"), ({"B": {"axis": "z", "at": 0}}, "without a gap")):
         with pytest.raises(ValueError, match=hint):
@@ -289,7 +291,7 @@ def test_two_chamfers_that_meet_in_a_groove_are_two():
 
 def test_both_sides_of_a_rib_are_located_in_one_view():
     sheet, _, opts = S.draw(S.fuse(S.box(90, 60, 12), S.box(12, 60, 70), S.box(40, 10, 40, (12, 25, 12))), up_axis="z")
-    at = {d["value"]: d["view"] for d in sheet.dims if d["value"] in (25, 35)}
+    at = {d["value"]: d["view"] for d in sheet.dims if d["value"] in (25, 10)}
     assert len(at) == 2 and len(set(at.values())) == 1 and not errors(sheet, opts)
 
 

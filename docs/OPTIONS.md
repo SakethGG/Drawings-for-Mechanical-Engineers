@@ -29,7 +29,7 @@ them are optional. The definitions are in `mechdraw/standards.py` (`Options`). A
 | `shaded_iso` | `true` | Shaded picture instead of lines only |
 | `datums` | `true` | Datum symbols A, B, C |
 | `hole_tables` | `true` | Table instead of dimensions when a view has many holes |
-| `dimension_style` | `"auto"` | `auto`, `baseline`, `ordinate` |
+| `dimension_style` | `"auto"` | `auto`: from the datum, holes of a pattern by their spacing, ordinates when a side gets crowded. `baseline`: everything from the datum. `ordinate` |
 | `revision_block` | `true` | Revision table, first row "INITIAL RELEASE" |
 | `formats` | `["pdf", "dxf", "svg"]` | Files in the ZIP. `png` may be added |
 

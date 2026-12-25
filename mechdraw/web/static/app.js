@@ -113,7 +113,7 @@ const FORM = [
     { k: 'up_axis', t: 'select', label: 'Model axis that points up', of: [['auto', 'Automatic'], ['z', 'Z'], ['y', 'Y']] },
   ]],
   ['Dimensions', false, [
-    { k: 'dimension_style', t: 'select', label: 'Style', of: [['auto', 'Automatic: baseline, ordinate when crowded'], ['baseline', 'Baseline'], ['ordinate', 'Ordinate']] },
+    { k: 'dimension_style', t: 'select', label: 'Style', of: [['auto', 'Automatic: from the datum, patterns by their spacing'], ['baseline', 'Baseline only'], ['ordinate', 'Ordinate']] },
     { k: 'datums', t: 'check', label: 'Datum symbols A, B, C' },
     { k: 'hole_tables', t: 'check', label: 'Hole table when a face has many holes' },
     { k: 'decimals', t: 'select', num: true, label: 'Decimals', of: [[0, '0'], [1, '1'], [2, '2'], [3, '3'], [4, '4']] },

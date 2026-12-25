@@ -57,6 +57,33 @@ def test_a_square_of_holes_needs_a_real_centre_to_be_a_pitch_circle(middle, circ
     assert any("EQ SP" in w for w in S.words(sheet, "dim")) == circle
 
 
+def test_equal_steps_are_one_dimension():
+    s = S.cut(S.box(110, 30, 10), *(S.cyl(6, 10, (15 + 20 * i, 15, 0)) for i in range(5)))
+    sheet, *_ = drawn(s)
+    assert "4X 20 (=80)" in S.words(sheet, "dim") and ("x", 15) in sizes(sheet)
+
+
+def test_a_rib_gets_its_thickness_and_one_position():
+    """25 and 35 from the edge leave the reader to work out that the rib is 10 thick."""
+    s = S.fuse(S.box(90, 60, 12), S.box(12, 60, 70), S.box(43, 10, 30, (12, 25, 12)))
+    s = S.cut(s, S.cyl(9, 12, (75, 14, 0)))
+    sheet, *_ = drawn(s)
+    assert {("z", 25), ("z", 10)} <= sizes(sheet) and ("z", 35) not in sizes(sheet)     # the depth of the part lies along z on the sheet
+
+
+def test_a_groove_gets_its_width():
+    s = S.cut(S.box(80, 40, 30), S.box(14, 40, 12, (20, 0, 18)), S.cyl(6, 30, (60, 12, 0)))
+    sheet, *_ = drawn(s)
+    assert {("x", 20), ("x", 14)} <= sizes(sheet) and ("x", 34) not in sizes(sheet)
+
+
+def test_a_side_that_is_also_the_end_of_the_part_closes_no_chain():
+    s = S.fuse(S.box(60, 40, 10), S.box(15, 40, 30, (45, 0, 0)))
+    sheet, *_ = drawn(s)
+    x = [v for a, v in sizes(sheet) if a == "x"]
+    assert len(x) == 2 and 60 in x                       # two of 45, 15 and 60, never all three
+
+
 def test_hole_positions_are_exact():
     f = analyse(S.cut(S.box(50, 50, 5), S.cyl(6, 5, (12.3456, 7.0044, 0))))
     assert math.dist(f.holes[0].c, (12.3456, 7.0044)) < 1e-4

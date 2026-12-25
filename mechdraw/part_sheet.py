@@ -595,12 +595,12 @@ class Dims:
         return 0
 
     # -- collect
-    def loc(self, ax, v, pref, box, what, weight):
+    def loc(self, ax, v, pref, box, what, weight, group=None):
         v = r3(v)
         if abs(v - self.p.origin[ax]) < 5e-3:
             return
         k = next((k for k in self.pos if k[0] == ax and abs(k[1] - v) < 6e-3), (ax, v))
-        self.pos[k].append(SimpleNamespace(pref=pref, box=box, what=what, w=weight))
+        self.pos[k].append(SimpleNamespace(pref=pref, box=box, what=what, w=weight, group=group))
 
     def build(self):
         self.pos = defaultdict(list)
@@ -792,8 +792,8 @@ class Dims:
                 for q in g:
                     if not central(q):
                         bx = self.span(q.ax, q.c, q.lo, q.hi, q.d / 2)
-                        self.loc(a, q.c[0], pref, bx, "hole", 65)
-                        self.loc(k2, q.c[1], pref, bx, "hole", 65)
+                        self.loc(a, q.c[0], pref, bx, "hole", 65, ("hole", k))
+                        self.loc(k2, q.c[1], pref, bx, "hole", 65, ("hole", k))
         # axis lines where holes are seen from the side in a section
         for v, (sax, at) in self.p.sections.items():
             for h in F.holes:
@@ -885,7 +885,7 @@ class Dims:
                 bx = self.span(ax, s.c, s.lo, s.hi, w / 2)
                 for i, c in ((a, s.c[0]), (k, s.c[1])):
                     if not (self.p.turned and i != 0 and abs(c) < 1e-3):
-                        self.loc(i, c, ax, bx, "slot", 60)
+                        self.loc(i, c, ax, bx, "slot", 60, ("slot", ax, w, cc, d, entry))
             self.call(v, tg, [t], [("slot", w)], 9)
 
     def in_groove(self, m):
@@ -914,8 +914,8 @@ class Dims:
                     tg.append((P, m.r))
                     self.views[v].center_mark(P, m.r)
                     bx = self.span(ax, c, m.lo, m.hi, m.r)
-                    self.loc(a, c[0], v, bx, "boss", 50)
-                    self.loc(k, c[1], v, bx, "boss", 50)
+                    self.loc(a, c[0], v, bx, "boss", 50, ("boss", ax, d))
+                    self.loc(k, c[1], v, bx, "boss", 50, ("boss", ax, d))
                 letter = next(filter(None, (self.round_datum(ax, c, [d]) for c, _ in group)), None)
                 if letter:
                     q = self.p.datum_round[letter][2]
@@ -1275,7 +1275,8 @@ class Dims:
             done[(v, ax)] += src
             box = [s.box for s in ([s for s in pref if fits(s, v)] or src)]
             what = "tangent" if any(s.what == "tangent" for s in src) else src[0].what
-            plan[(v, ax)].append(SimpleNamespace(v=val, sg=sg, box=box, w=max(s.w for s in src) + 2 * len(src), what=what))
+            plan[(v, ax)].append(SimpleNamespace(v=val, sg=sg, box=box, w=max(s.w for s in src) + 2 * len(src), what=what,
+                                                 groups={s.group for s in src} - {None}))
             # A hole is located where it is seen as a circle, even when a hole in another face lines up with it.
             homes = defaultdict(list)
             for s in pref:
@@ -1284,13 +1285,53 @@ class Dims:
                     if w and self.in_plane(w, ax):
                         homes[w].append(s)
             for w, own in homes.items():
-                plan[(w, ax)].append(SimpleNamespace(v=val, sg=self.in_plane(w, ax)[1], box=[s.box for s in own], w=max(s.w for s in own), what=own[0].what))
+                plan[(w, ax)].append(SimpleNamespace(v=val, sg=self.in_plane(w, ax)[1], box=[s.box for s in own], w=max(s.w for s in own), what=own[0].what,
+                                                     groups={s.group for s in own} - {None}))
         self.overall = {}
         for (v, ax), items in plan.items():
             self._emit_axis(v, ax, items)
         for ax, (v, args, *_) in self.overall.items():       # datum inside the part: overall size once, for reference
             if args:
                 self.views[v].dim(*args, axis=AX[ax], ref=True)
+
+    @staticmethod
+    def _pitches(items, o, both=()):
+        """Holes of one pattern belong together: the first is located from the datum, the others from the first one.
+        Two positions get the distance between them, equal steps get "3X 20 (= 60)". `both` are the two sides of ribs and grooves."""
+        drop = set()
+        for i in items:
+            i.base, i.steps = None, 1
+        count = Counter(g for i in items for g in i.groups)
+        for g in sorted(count, key=lambda g: (-count[g], str(g))):
+            on = sorted((i for i in items if g in i.groups), key=lambda i: abs(i.v - o))
+            if len(on) < 2 or (on[0].v - o) * (on[-1].v - o) < 0 or any(i.base or id(i) in drop for i in on) or max(i.w for i in on) >= 100:
+                continue
+            step = {round(abs(b.v - a.v), 2) for a, b in zip(on, on[1:])}
+            if len(on) > 2 and (max(step) - min(step) > 0.011 or any(len(i.groups) > 1 for i in on[1:-1])):
+                continue
+            if any(i.base is on[-1] for i in items):
+                continue
+            on[-1].base, on[-1].steps = on[0], len(on) - 1
+            drop |= {id(i) for i in on[1:-1]}
+        for a, b in both:                                # the thickness of a rib, the width of a groove
+            on = [next((i for i in items if abs(i.v - q) < 6e-3), None) for q in sorted((a, b), key=lambda q: abs(q - o))]
+            if None in on or (a - o) * (b - o) <= 0 or any(i.base or i.w >= 100 or id(i) in drop for i in on) or any(i.base is on[1] for i in items):
+                continue
+            on[1].base = on[0]
+        return [i for i in items if id(i) not in drop]
+
+    def _walls(self, ax):
+        """Two equal faces back to back or facing each other, with nothing between them: the sides of a rib or of a groove."""
+        fs = sorted((f for f in self.F.planes(ax) if f.n and id(f) not in self.F.taken and not self.F.in_slot(f)), key=lambda f: f.off)
+        alike = lambda f, g: all(abs(f.box[k + j] - g.box[k + j]) < 0.01 for k in others(ax) for j in (0, 3))
+        out, used = [], set()
+        for sign in (-1, 1):                             # ribs first
+            for n, f in enumerate(fs):
+                g = next((g for g in fs[n + 1:] if g.off > f.off + 1e-2 and alike(f, g)), None)
+                if g and f.n[ax] * sign > 0.5 and g.n[ax] * sign < -0.5 and not used & {r3(f.off), r3(g.off)}:
+                    used |= {r3(f.off), r3(g.off)}
+                    out.append((f.off, g.off))
+        return out
 
     def _start(self, v, boxes, hor, side):
         """Where an extension line leaves the part: the end of the feature nearest to that side."""
@@ -1366,12 +1407,17 @@ class Dims:
         sides = {d0: [], d1: []}
         for i in items:
             sides[d0 if i.w >= 100 else nearer(i.box)].append(i)
+        both = self._walls(ax) if style == "auto" else ()
         room = (view.body[2 if hor else 3] - view.body[0 if hor else 1]) * 1.1 + 14
         base_max = max(3, round((6 if hor else 5) * self.density))
         for sd, its in sides.items():
             if not its:
                 continue
-            split = max(sum(i.v > o for i in its), sum(i.v < o for i in its))
+            if style == "auto":                          # a pitch stands in line with others and needs no lane of its own
+                rows = [i for i in self._pitches(its, o, both) if not i.base]
+                split = max(sum(i.v > o for i in rows), sum(i.v < o for i in rows))
+            else:
+                split = max(sum(i.v > o for i in its), sum(i.v < o for i in its))
             if style == "ordinate" or (style == "auto" and split > base_max):
                 cap = max(4, min(18, int(room * self.density / (h * 1.45))) - 1)
                 its.sort(key=lambda i: -i.w)
@@ -1387,7 +1433,12 @@ class Dims:
                     for i in its[9:]:
                         self.model_defined.append((AX[ax], i.v, i.what))
                     its = its[:9]
-                for i in its:
+                for i in self._pitches(its, o, both) if style == "auto" else its:
+                    if i.base:                           # from its neighbour in the same pattern, or from the other side of the same rib
+                        want(abs(i.v - i.base.v), "pitch" if i.groups & i.base.groups else "thickness")
+                        view.dim(sd, i.base.v * sg, i.v * sg, self._start(v, i.base.box, hor, sd), self._start(v, i.box, hor, sd), abs(i.v - i.base.v),
+                                 axis=AX[ax], each=i.steps)
+                        continue
                     want(abs(i.v - o), i.what)
                     view.dim(sd, o * sg, i.v * sg, ostart(sd), self._start(v, i.box, hor, sd), abs(i.v - o), axis=AX[ax],
                              origin=-1, ref=i.what == "tangent")

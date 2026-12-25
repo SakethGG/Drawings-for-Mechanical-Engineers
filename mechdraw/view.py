@@ -326,10 +326,13 @@ class View:
             self.reserve[side] = max(self.reserve[side], 5.0 + self.h * 1.4 + 1)
 
     # ---------------------------------------------------------- dimensions
-    def dim(self, side, a, b, ea, eb, value, prefix="", suffix="", axis="", ref=False, datum=None, origin=0):
+    def dim(self, side, a, b, ea, eb, value, prefix="", suffix="", axis="", ref=False, datum=None, origin=0, each=1):
         """Linear dimension. a, b: model coordinates along the side. ea, eb: where extension lines start.
-        origin: 0 when neither end is a baseline, -1 when a is the baseline, +1 when b is."""
+        origin: 0 when neither end is a baseline, -1 when a is the baseline, +1 when b is.
+        each: number of equal steps that the distance is made of."""
         t = f"{prefix}{fmt(value, self.opts)}{suffix}"
+        if each > 1:
+            t = f"{each}X {fmt(value / each, self.opts)} (={t})"
         s = self.s
         self.linear[side].append(dict(a=a * s, b=b * s, ea=ea * s, eb=eb * s, t=f"({t})" if ref else t, datum=datum,
                                       value=value, axis=axis, origin=origin, pre=prefix))

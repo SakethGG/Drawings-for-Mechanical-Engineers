@@ -48,7 +48,7 @@ def test_text_on_the_outline_of_the_part(sheet, good):
 
 
 def test_missing_dimension(sheet, good):
-    sheet.dims = [d for d in sheet.dims if d["value"] != 88]
+    sheet.dims = [d for d in sheet.dims if d["value"] != 76]
     assert "dimension-missing" in found(sheet, good[1])
 
 

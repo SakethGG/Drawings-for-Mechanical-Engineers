@@ -63,12 +63,13 @@ origin of every dimension.
 | --- | --- | --- |
 | Every feature has a size and a location, each given once [T, E] | Sizes and positions come from recognised features of the solid | dimension-missing, duplicate-dimension |
 | A hole is located in the view where it looks round [T, E] | Even when a hole in another face lines up with it and has the same coordinate | eye |
-| Baseline from the datum, no chains [T, E] | Chains add up their errors. Ordinate dimensions replace baseline ones when a side would get too crowded | crowding |
+| From the datum, no chains [T, E]. Holes of one pattern belong together [B, L] | Faces and single holes are measured from the datum. In a pattern the first hole is measured from the datum and the next from the first one, because the spacing is what has to fit: `3X 20 (=60)` for equal steps. `dimension_style: baseline` turns this off. Ordinate dimensions take over when a side would get too crowded | crowding |
 | Dimension the view that shows the shape, not a hidden line [T, E] | A feature is dimensioned only in a view, section or detail in which it is visible. A hole that opens to the back belongs to the back view. If no planned view shows it, the opposite view is added, then a section wall is used, and the last resort is the note `HIDDEN IN ALL VIEWS` | needs-view |
 | Outside the outline, on the side nearest to the feature, shortest nearest to the part | First line 10 mm from the part, then every 8 mm [B], or 7 mm when more than five stand above each other. Extension lines pass the dimension line by 2 mm. Lanes grow outwards, so that dimension lines never cross | dimension-spacing, text-on-geometry, dimensions-cross |
 | Overall sizes are always there | In parentheses (reference) when they follow from other dimensions [T] | dimension-missing |
 | Pairs that are symmetric about a centre datum need one dimension | The distance across, centred on the axis | eye |
-| Sizes that belong together stand together | Both sides of a rib or a groove are located in the same view | eye |
+| A rib gets its thickness, a groove its width [B] | One side is located from the datum and the size is measured from there: 25 and 10, not 25 and 35. The same holds for a collar on a shaft. A side that is also the end of the part is left to the overall size, so that no chain closes | dimension-missing |
+| Sizes that belong together stand together | Both sides of a rib or a groove are given in the same view | eye |
 | Numbers are clean | Trailing zeros are dropped on metric sheets and kept on inch sheets | eye |
 | Text never touches a line, an outline or other text | A number slides along its dimension line, moves to the other end, or takes the next lane. It also stays off the extension lines of other dimensions | text-overlap, text-on-line, text-on-geometry |
 | ISO: text above the line, turned with it. ASME: text in the broken line, always horizontal [M] | `standard` option | eye |
