@@ -106,6 +106,19 @@ numbers on these prints and then drawn by the generator, on ANSI B, ASME, inches
 | Undercut and chamfers | .03 wide, 2X .04 X 45° | .030 WIDE X Ø1.170, 2X .040 X 45° |
 | Thread | 1 1/4-18 UNEF-2A | Ø1.250. The thread was not in the model |
 
+**Four textbook parts** (source L) were modelled from the numbers on the prints. Before they were drawn, every sheet of the examples
+passed all checks. The comparison still found six mistakes of a kind that no check looked for:
+
+| Part | On the human drawing | What the generator did at first | Now |
+| --- | --- | --- | --- |
+| Diamond flange | 2 × R17, Ø64, 96, (130), two views | Coordinates of the four tangent points as well, and a third view | The same sizes as the human, two views |
+| Flanged bearing | Diameters in the section, limits on the bore | A stray line across a cut face, datum A on the thin collar | Line removed and checked for, datum A on the bore |
+| Shaft clamp bracket | Four holes in a square: .50 and 1.00 | `EQ SP ON Ø1.414 B.C.`, because a small hole sits in the middle | Linear dimensions |
+| Valve housing | 3 × 120°, 6 × Ø.470, R.500, Ø.750 at the back | A column of heights for tangent points and corners, no Ø for the hidden boss | `3 PLACES EQ SP ON Ø3.500 B.C.`, Ø.750 in the section |
+
+The pitch circle of the valve housing is not on the print. It was measured from the picture, so only the way of dimensioning
+was compared there.
+
 What the human added and the generator leaves out: tolerances, fits for the bearings, roughness, and material. The first
 three are the next stage ([`ROADMAP.md`](ROADMAP.md)). Material is asked for, because it is not in the STEP file.
 
@@ -127,6 +140,7 @@ without errors, and the exploded views open the hips and the body down to the la
 - **Full circles from rounded corners.** The kernel can return a complete circle for a short arc. Trust the parameters of
   the edge, not the curve.
 - **Counting split faces.** A chamfer that the CAD system cut into two halves is still one chamfer.
-- **Four holes in a square are not a bolt circle**, even though a circle goes through them.
+- **Four holes in a square are not a bolt circle**, even though a circle goes through them, and even when a small hole is in the middle.
+- **Sizes for points that follow from others.** Every corner of an outline looks like a feature. The end of a tangent line is not one.
 - **Explosion by "blow everything outward".** Parts must leave along the axis on which they are assembled, or the picture is
   useless for assembly.

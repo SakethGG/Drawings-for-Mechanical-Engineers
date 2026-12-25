@@ -28,6 +28,8 @@ fields for upper and lower limits. Feature control frames need a new primitive n
 
 - Weld symbols for welded assemblies, and bend tables with flat patterns for sheet metal.
 - Broken views for long parts of constant section.
+- Offset sections, whose cutting plane steps sideways to pass through holes on different lines, and half sections.
+- Ribs that are cut lengthwise left without hatching, as textbooks ask for.
 - Company templates: own title block, logo and drawing number rules.
 - Reading product and manufacturing information (PMI) from STEP AP242, when the designer has put it there.
 - A comparison with the last revision that fills in the revision table and marks what has changed.
