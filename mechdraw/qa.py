@@ -11,8 +11,8 @@ from collections import Counter
 
 import numpy as np
 
-from .canvas import Arc, Line, Poly, Text, bounds, supported
-from .standards import SCALES, usable_scales
+from .canvas import Arc, Line, Poly, Text, bounds, specks, supported
+from .standards import DIM_STEP_TIGHT, SCALES, SPECK, usable_scales
 from .view import _crosses, _hits, rects_hit, segs_cross
 
 
@@ -51,6 +51,26 @@ def _gap(p, S):
     a, d = S[:, :2], S[:, 2:] - S[:, :2]
     t = np.clip(((p - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-12), 0, 1)
     return float(np.hypot(*(a + t[:, None] * d - p).T).min())
+
+
+def _close_lanes(D, least, overlap=2.0):
+    """Pairs of parallel dimension lines that run side by side with less than `least` between them. Two in one row do not count."""
+    if len(D) < 2:
+        return []
+    d = D[:, 2:] - D[:, :2]
+    n = np.hypot(*d.T)
+    D, d, n = D[n > 0.5], d[n > 0.5], n[n > 0.5]
+    u, out = d / n[:, None], []
+    for i in range(len(D)):
+        for j in range(i):
+            if abs(u[i][0] * u[j][1] - u[i][1] * u[j][0]) > 1e-3:
+                continue
+            a, b = D[j, :2] - D[i, :2], D[j, 2:] - D[i, :2]
+            gap = abs(a[0] * u[i][1] - a[1] * u[i][0])
+            lo, hi = sorted((float(a @ u[i]), float(b @ u[i])))
+            if 0.05 < gap < least and min(hi, n[i]) - max(lo, 0) > overlap:
+                out.append(float(gap))
+    return out
 
 
 def _through(H, V, inside=0.6):
@@ -131,6 +151,9 @@ def check_sheet(sh, opts):
         if not ((ends > B[:, :2] - .5) & (ends < B[:, 2:] + .5)).all(2).any(1).all():
             add("error", "hatching", "hatch lines run outside of their view")
     geo = segments(sh, ("VISIBLE",))
+    n = len(specks(sh.prims, SPECK))
+    if n:
+        add("warning", "stray-line", f"{plural(n, 'speck')} of outline too short to show anything")
     if sh.meta.get("kind") == "part":
         cut = (sh.meta.get("plan") or {}).get("sections") or {}
         for v in sh.views:
@@ -171,10 +194,13 @@ def check_sheet(sh, opts):
     n = int(np.triu(_crosses(D[:, :2], D[:, 2:], D)).sum())
     if n:
         add("warning", "dimensions-cross", f"{n} pair(s) of dimension lines cross")
+    near = _close_lanes(D, DIM_STEP_TIGHT - 0.1)
+    if near:
+        add("warning", "dimension-spacing", f"{len(near)} pair(s) of dimension lines are only {min(near):.1f} mm apart")
 
     # ---- dimensions
-    seen = Counter((d["axis"], d["value"], d["view"], d["kind"]) for d in sh.dims if d["kind"] == "linear")
-    for (ax, v, view, _), n in seen.items():
+    seen = Counter((d["axis"], d["value"], d["view"], d.get("at")) for d in sh.dims if d["kind"] == "linear")
+    for (ax, v, view, _), n in seen.items():             # equal sizes at two different places are two sizes
         if n > 1:
             add("warning", "duplicate-dimension", f"{ax} {v:g} is given {n} times in the {view} view")
     have = [(d["axis"], d["value"]) for d in sh.dims]

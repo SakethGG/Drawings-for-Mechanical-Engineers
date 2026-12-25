@@ -105,6 +105,23 @@ def test_a_line_across_a_cut_face(cut_sheet):
     assert "line-in-section" in found(sheet, cut_sheet[1])
 
 
+def test_a_speck_is_found_and_a_short_edge_is_not(cut_sheet):
+    sheet = copy.deepcopy(cut_sheet[0])
+    rules = lambda: {f["rule"] for f in check_sheet(sheet, cut_sheet[1])}
+    assert "stray-line" not in rules()
+    sheet.add(Line(20, 20, 30, 20, "VISIBLE"), Line(30, 20, 30.2, 20.1, "VISIBLE"), Line(30.2, 20.1, 40, 40, "VISIBLE"))
+    assert "stray-line" not in rules()                           # a tiny corner of an outline
+    sheet.add(Line(25, 20, 25, 20.2, "VISIBLE"))
+    assert "stray-line" in rules()
+
+
+def test_dimension_lines_too_close_together(sheet, good):
+    a, b = max(sheet.dimlines, key=lambda q: math.dist(*q))
+    n = (0, 4) if abs(a[1] - b[1]) < 1e-6 else (4, 0)
+    sheet.dimlines.append(((a[0] + n[0], a[1] + n[1]), (b[0] + n[0], b[1] + n[1])))
+    assert "dimension-spacing" in {f["rule"] for f in check_sheet(sheet, good[1])}
+
+
 @pytest.mark.parametrize("scale", [0.75, 1 / 3])
 def test_a_scale_that_is_not_recommended(sheet, good, scale):
     sheet.scale = scale

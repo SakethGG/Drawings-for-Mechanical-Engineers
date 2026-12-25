@@ -11,8 +11,9 @@ import numpy as np
 from numba import njit
 
 from .frame import FLAG, flag_symbol
-from .canvas import Arc, Image, Line, Poly, Text, bounds, text_width
+from .canvas import Arc, Image, Line, Poly, Text, bounds, chain, specks, text_width
 from .projection import hatch_lines, tidy
+from .standards import DIM_FIRST, DIM_LANES, DIM_STEP, DIM_STEP_TIGHT, EXT_GAP, EXT_PAST, SPECK
 
 ARROW = 3.0
 DATUM_STEM = 1.6                                 # stem of a datum symbol that stands on a leader
@@ -134,6 +135,7 @@ class View:
         self.dimlines = []                       # dimension lines proper: leaders keep off these
         self.rings = []                          # circles around the areas of detail views: text keeps off these
         self.marks = []                          # boxes around the arrows of cutting planes: leaders keep off these
+        self.center_lines = []                   # (vertical?, position, low, high) of the axes that are drawn already
         self._edges = None
         b = proj.bounds()
         self.body = tuple(v * scale for v in b)
@@ -147,6 +149,8 @@ class View:
         if hidden:
             self._geo(proj.hidden, "HIDDEN")
         self._geo(proj.visible, "VISIBLE")
+        stray = {id(p) for p in specks(self.prims, SPECK)}
+        self.prims = [p for p in self.prims if id(p) not in stray]
 
     # ------------------------------------------------------------- geometry
     def P(self, p):
@@ -288,6 +292,12 @@ class View:
     def center_line(self, a, b, extra=2.5):
         (x1, y1), (x2, y2) = self.P(a), self.P(b)
         d = math.hypot(x2 - x1, y2 - y1) or 1
+        if min(abs(x2 - x1), abs(y2 - y1)) < 1e-6:         # one line for an axis, however many features sit on it
+            up = abs(x2 - x1) < 1e-6
+            at, lo, hi = (x1, *sorted((y1, y2))) if up else (y1, *sorted((x1, x2)))
+            if any(u == up and abs(at - q) < 0.05 and p <= lo + 0.1 and hi - 0.1 <= r for u, q, p, r in self.center_lines):
+                return
+            self.center_lines.append((up, at, lo, hi))
         ux, uy = (x2 - x1) / d * extra, (y2 - y1) / d * extra
         self.prims.append(Line(x1 - ux, y1 - uy, x2 + ux, y2 + uy, "CENTER"))
 
@@ -295,6 +305,7 @@ class View:
         """Cutting-plane line across the view. sight=+1/-1: arrows point to +/- on the cross axis."""
         x0, y0, x1, y1 = self.body
         v, e, k = at * self.s, 5.0, 4.0
+        self.center_lines.append((vertical, v, y0, y1) if vertical else (vertical, v, x0, x1))      # it also stands for an axis under it
         ends = ((v, y0 - e), (v, y1 + e)) if vertical else ((x0 - e, v), (x1 + e, v))
         self.prims.append(Line(*ends[0], *ends[1], "CUTTING"))
         for i, (px, py) in enumerate(ends):
@@ -378,9 +389,11 @@ class View:
 
         reqs = sorted(self.linear[side], key=lambda d: abs(d["b"] - d["a"]))
         if reqs:
-            first = 10.0 if not self.ords[side] else 6.0
+            first = DIM_FIRST if not self.ords[side] else 6.0
             widest = max(text_width(d["t"], h) for d in reqs)
-            step = max(6.0, h * 2.15) if hor or not asme else widest + 4
+            ends = sorted((v, k) for d in reqs for v, k in ((min(d["a"], d["b"]) + 1e-3, 1), (max(d["a"], d["b"]) - 1e-3, -1)))
+            depth = max(np.cumsum([k for _, k in ends]))           # so many dimension lines have to stand above each other
+            step = max(DIM_STEP if depth <= DIM_LANES else DIM_STEP_TIGHT, h * 2.0) if hor or not asme else widest + 4
             if not hor and asme:
                 first = max(first, widest / 2 + 4)
             lanes, axes = [], set()
@@ -388,6 +401,7 @@ class View:
                 near = edge + out * (off + first - widest / 2 - 1.5)
                 axes = {p.y1 for p in self.prims if isinstance(p, Line) and p.layer in ("CENTER", "CUTTING") and abs(p.y1 - p.y2) < 1e-6
                         and (max(p.x1, p.x2) > near if out > 0 else min(p.x1, p.x2) < near)}
+            placed = []                                  # (lane, low, high) of the dimensions that have their place
             for n, d in enumerate(reqs):
                 a, b = min(d["a"], d["b"]), max(d["a"], d["b"])
                 ea, eb = (d["ea"], d["eb"]) if d["a"] <= d["b"] else (d["eb"], d["ea"])
@@ -398,17 +412,18 @@ class View:
                 arrows_in = L >= 2 * ARROW + 0.8
                 tail = 0 if arrows_in else ARROW + 2
                 through = axes | {v for q in reqs[n + 1:] for v in (q["a"], q["b"])}      # extension lines of the longer ones
-                k, c, (lo, hi) = self._lane(lanes, a, b, run, tail, inside, base_low, d["t"], hor,
-                                            lambda k: edge + out * (off + first + k * step), put, through)
+                k, c, (lo, hi), inside = self._lane(lanes, a, b, run, tail, inside, base_low, d["t"], hor,
+                                                    lambda k: edge + out * (off + first + k * step), put, through, placed)
                 low = c < a
+                placed.append((k, a, b))
                 while len(lanes) <= k:
                     lanes.append([])
                 lanes[k].append((lo, hi))
                 y = edge + out * (off + first + k * step)
                 for v, e in ((a, ea), (b, eb)):
-                    st = min(self._foot(v, e, hor) * out, edge * out) * out + out * 0.8
+                    st = min(self._foot(v, e, hor) * out, edge * out) * out + out * EXT_GAP
                     if (y - st) * out > 0:
-                        self.add_line(*put(v, st), *put(v, y + out * 1.5))
+                        self.add_line(*put(v, st), *put(v, y + out * EXT_PAST))
                 up = math.pi / 2
                 dplus, dminus = (0, math.pi) if hor else (up, -up)
                 self.dimlines.append((put(a, y), put(b, y)))
@@ -439,31 +454,38 @@ class View:
                     lo_, hi_ = put(-1, 0), put(1, 0)
                     self.datum_req.insert(0, (d["datum"], [(put(a, y), lo_), (put(b, y), hi_)], None, tail))
                 self._record(d["axis"], d["value"], d["t"], "linear")
+                self.dims_out[-1]["at"] = (round(a, 1), round(b, 1))
             off += first + (len(lanes) - 1) * step + 2
             self.lanes_used[side] = len(lanes)
         self.reach[side] = off
 
-    def _lane(self, lanes, a, b, run, tail, inside, base_low, text, hor, at, put, through=()):
-        """First free lane for a dimension. Returns the lane, the centre of the number and the span that is now taken.
+    def _lane(self, lanes, a, b, run, tail, inside, base_low, text, hor, at, put, through=(), placed=()):
+        """First free lane for a dimension. Returns the lane, the centre of the number, the span that is now taken, and whether
+        the number stands between the arrows.
 
-        The number keeps clear of the extension lines that pass `through` the lane: it slides along its own line,
-        or moves to the other end when it has to stand outside the arrows."""
+        The number keeps clear of the extension lines that pass `through` the lane, those of dimensions `placed` further out
+        included: it slides along its own line, or stands outside the arrows."""
         h, asme = self.h, self.opts.standard == "ASME"
-        cuts = lambda c: sum(c - run / 2 - 0.5 < e < c + run / 2 + 0.5 for e in through)
+        between = []
         if inside:
             slack = max(0.0, (b - a - run) / 2 - ARROW - 0.7)
-            spots = [(a + b) / 2 + sg * slack * q / 6 for q in range(7) for sg in ((1, -1) if q else (1,))]
-        else:
-            ends = (a - tail - 1 - run / 2, -1), (b + tail + 1 + run / 2, 1)
-            spots = [c + sg * q for q in (0, 3, 6, 9) for c, sg in (ends if base_low else ends[::-1])]
-            spots += [e + sg * (run / 2 + 0.7) for c, sg in ends for e in through if 0 < sg * (e - c) + run / 2 + 0.7 < 18]      # just past them
-        spots = sorted(((cuts(c), i, c) for i, c in enumerate(spots)))
+            between = [(a + b) / 2 + sg * slack * q / 6 for q in range(7) for sg in ((1, -1) if q else (1,))]
+            between += [(a + b) / 2 + sg * (slack + 0.6) for sg in (1, -1)]                  # close to an arrow, when that clears a line
+        ends = (a - tail - 1 - run / 2, -1), (b + tail + 1 + run / 2, 1)
+        beyond = [c + sg * q for q in (0, 3, 6, 9) for c, sg in (ends if base_low else ends[::-1])]
+        beyond += [e + sg * (run / 2 + 0.7) for c, sg in ends for e in through if 0 < sg * (e - c) + run / 2 + 0.7 < 18]      # just past them
         for k in range(len(lanes) + 4):
-            for _, _, c in spots:
-                lo, hi = a - 0.5, b + 0.5
-                if not inside:
+            lines = {*through, *(v for q, lo, hi in placed if q > k for v in (lo, hi))}
+            cuts = lambda c: sum(c - run / 2 - 0.5 < e < c + run / 2 + 0.5 for e in lines)
+            spots = [(cuts(c), i, c, True) for i, c in enumerate(between)]
+            if not inside or min(spots)[0]:
+                spots += [(cuts(c), 100 + i, c, False) for i, c in enumerate(beyond)]
+            spots.sort()
+            for _, _, c, inside_ in spots:
+                lo, hi = a, b                            # two sizes in a row share their extension line
+                if not inside_:
                     lo, hi = (c - run / 2 - 1.5, b + tail) if c < a else (a - tail, c + run / 2 + 1.5)
-                if k < len(lanes) and not all(hi <= p + 1e-6 or lo >= q - 1e-6 for p, q in lanes[k]):
+                if k < len(lanes) and not all(hi <= p + 1e-3 or lo >= q - 1e-3 for p, q in lanes[k]):
                     continue
                 y = at(k)
                 if asme:
@@ -474,8 +496,8 @@ class View:
                 box = (min(p[0], q[0]), min(p[1], q[1]), max(p[0], q[0]), max(p[1], q[1]))
                 if k < len(lanes) + 3 and any(rects_hit(box, t, 1.0) for t in self.texts):
                     continue
-                return k, c, (lo, hi)
-        return len(lanes) + 3, spots[0][2], (a, b)
+                return k, c, (lo, hi), inside_
+        return len(lanes) + 3, spots[0][2], (a, b), spots[0][3]
 
     # -------------------------------------------------------------- datums
     def _datum_symbol(self, p, d, letter, stem=2.5, test=False):
@@ -722,14 +744,15 @@ class View:
             if self.marks:                               # a leader that meets such an arrow reads as part of it
                 K = np.array(self.marks, float)
                 ok &= ~(_hits(tip, G, K) | _hits(G, E, K)).any(1)
-            if len(Lm):
+            if len(Lm):                                  # text close to a dimension line would read as its number
+                ok &= ~_hits(Lm[:, :2], Lm[:, 2:], box + np.array([-1.8, -1.8, 1.8, 1.8])).any(0)
                 cost = cost + 14 * across(Lm)
             if len(Ld):
                 ok &= ~_hits(Ld[:, :2], Ld[:, 2:], box).any(0)
                 ok &= (np.hypot(G[:, None, 0] - Ld[None, :, 2], G[:, None, 1] - Ld[None, :, 3]) > 5).all(1)      # no shared elbow
                 cost = cost + 60 * across(Ld)
             if len(geo):
-                cost = cost + _crosses(tip, G, geo).sum(1)
+                cost = cost + 2 * _crosses(tip, G, geo).sum(1)
             cost = np.where(ok, cost, np.inf)
             j = int(np.argmin(cost))
             if np.isfinite(cost[j]) and (best is None or cost[j] < best[0]):
@@ -737,7 +760,31 @@ class View:
         return best
 
     # -------------------------------------------------------------- finish
+    def _join_axes(self):
+        """Centre lines on one line become one line: dashes of two lines on top of each other cannot be read."""
+        rows, rest = {}, []
+        for p in self.prims:
+            up = isinstance(p, Line) and p.layer in ("CENTER", "CUTTING") and (abs(p.x1 - p.x2) < 1e-6, abs(p.y1 - p.y2) < 1e-6)
+            if not up or up[0] == up[1]:
+                rest.append(p)
+                continue
+            at, lo, hi = (p.x1, *sorted((p.y1, p.y2))) if up[0] else (p.y1, *sorted((p.x1, p.x2)))
+            rows.setdefault((up[0], round(at, 1)), []).append((lo, hi, at, p.layer))
+        for (up, _), q in rows.items():
+            out = []
+            for lo, hi, at, layer in sorted(q):
+                if out and lo <= out[-1][1] + 1.0:
+                    out[-1] = (out[-1][0], max(out[-1][1], hi), out[-1][2], "CUTTING" if "CUTTING" in (layer, out[-1][3]) else layer)
+                else:
+                    out.append((lo, hi, at, layer))
+            rest += [Line(at, lo, at, hi, layer) if up else Line(lo, at, hi, at, layer) for lo, hi, at, layer in out]
+        for p in rest:
+            if isinstance(p, Line) and p.layer in ("CENTER", "CUTTING"):
+                p.dash = chain(math.hypot(p.x2 - p.x1, p.y2 - p.y1))
+        self.prims = rest
+
     def finish(self):
+        self._join_axes()
         for side in ("bottom", "top", "left", "right"):
             self._finish_side(side)
         self._finish_axes()

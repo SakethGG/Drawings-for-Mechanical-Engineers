@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
 from fontTools.ttLib import TTFont
 
 FONT_PATH = Path(__file__).parent / "fonts" / "ShareTech-Regular.ttf"
@@ -42,6 +43,16 @@ class Line:
     x2: float
     y2: float
     layer: str = "VISIBLE"
+    dash: tuple = None        # its own dash pattern, in mm, instead of the one of the layer
+
+
+def chain(L):
+    """Dash pattern of a chain line of this length: it starts and ends with a long dash, and has one in the middle, so that
+    two axes cross on dashes and not in a gap (ISO 128-2)."""
+    gap, dot = (1.2, 1.2) if L > 30 else (0.8, 0.6)
+    n = 2 * max(1, round((L - 7) / (7 + 2 * gap + dot) / 2))
+    long = (L - n * (2 * gap + dot)) / (n + 1)
+    return (round(long, 3), gap, dot, gap) if long > 1.2 * dot else None
 
 
 @dataclass
@@ -98,6 +109,19 @@ def shift(p, dx, dy):
     if isinstance(p, Arc):
         return replace(p, cx=p.cx + dx, cy=p.cy + dy)
     return replace(p, x=p.x + dx, y=p.y + dy)
+
+
+def specks(prims, limit, layer="VISIBLE"):
+    """Stubs shorter than `limit` that end in the open. A short edge between two others is part of an outline and is not one."""
+    ends = lambda p: ((p.x1, p.y1), (p.x2, p.y2)) if isinstance(p, Line) else tuple(
+        (p.cx + p.r * math.cos(math.radians(a)), p.cy + p.r * math.sin(math.radians(a))) for a in (p.a0, p.a1)) if isinstance(p, Arc) else (p.pts[0], p.pts[-1])
+    own = [p for p in prims if getattr(p, "layer", None) == layer and isinstance(p, (Line, Arc, Poly)) and not getattr(p, "fill", None)]
+    short = [p for p in own if isinstance(p, Line) and math.dist(*ends(p)) < limit]
+    if not short:
+        return []
+    every = np.array([e for p in own for e in ends(p)])
+    lone = lambda e: (np.abs(every - e).max(1) < 0.02).sum() < 2                     # nothing there but its own end
+    return [p for p in short if any(map(lone, ends(p)))]
 
 
 def bounds(prims):

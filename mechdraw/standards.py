@@ -28,6 +28,12 @@ def usable_scales(standard="ISO"):
     return [s for s in SCALES if s in PREFERRED or max(p for p in PREFERRED if p < s) < 0.59 * s]
 
 
+# Dimension lines, mm on paper: at least 8 from the outline and from each other. Narrower only when a side is crowded.
+DIM_FIRST, DIM_STEP, DIM_STEP_TIGHT, DIM_LANES = 10.0, 8.0, 7.0, 5
+EXT_GAP, EXT_PAST = 0.8, 2.0                        # extension line: gap to the part, and how far it passes the dimension line
+SPECK = 0.25                                        # an outline shorter than half its own width shows nothing: a slip of the kernel
+
+
 def scale_text(s):
     return f"{s:g}:1" if s >= 1 else f"1:{round(1 / s, 2):g}"
 
@@ -40,7 +46,7 @@ LAYERS = {
     "HIDDEN": (0.5, (2.4, 1.2), "#333333", 3, "DASHED"),
     "CENTER": (0.36, (7, 1.2, 1.2, 1.2), "#000000", 1, "CENTER"),
     "PHANTOM": (0.36, (7, 1.2, 1.2, 1.2, 1.2, 1.2), "#555555", 6, "PHANTOM"),
-    "CUTTING": (0.7, (7, 1.2, 1.2, 1.2), "#000000", 1, "CENTER"),
+    "CUTTING": (0.36, (7, 1.2, 1.2, 1.2), "#000000", 1, "CENTER"),      # narrow; its ends are drawn wide (ISO 128)
     "DIM": (0.36, None, "#000000", 4, "CONTINUOUS"),
     "HATCH": (0.36, None, "#000000", 9, "CONTINUOUS"),
     "THREAD": (0.5, None, "#000000", 2, "CONTINUOUS"),

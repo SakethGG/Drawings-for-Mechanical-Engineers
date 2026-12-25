@@ -59,10 +59,10 @@ The middle column is what the sources state or show. The right column is what th
 | Outline / thin line | 0.5 to 0.6 / 0.18 to 0.3 mm | 0.5 / 0.18 mm |
 | Text height | 1.5 to 3.5 mm (N), 3.3 mm (O) | 2.5, 3 or 3.5 mm by sheet size |
 | Gap between part and extension line | about 1 mm (M) | 0.8 mm |
-| Extension line past the dimension line | 1 mm, or 2 to 3 mm (H) | 1.5 mm |
+| Extension line past the dimension line | 1 mm, 2 to 3 mm (H), about 3 mm (B) | 2 mm |
 | First dimension line from the part | at least 10 mm (H) | 10 mm |
-| Spacing of dimension lines | at least 6 or 7 mm (H), about 10 mm (O) | 6 to 7.5 mm, 2.15 × text height |
-| Leaders | at an angle (M) | 30, 45, 60 or 75 degrees preferred |
+| Spacing of dimension lines | at least 6 or 7 mm (H), 8 mm (B), about 10 mm (O) | 8 mm, 7 mm with more than five in a stack |
+| Leaders | at an angle (M), at least 30 degrees to the line they touch (B) | 30, 45, 60 or 75 degrees preferred |
 | Scale of a tooth detail | 20:1 beside a 4:1 view (O) | 1.5 to 10 times the sheet scale |
 
 ## Test against human drawings

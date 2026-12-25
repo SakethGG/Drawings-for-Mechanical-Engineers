@@ -45,7 +45,8 @@ def to_svg(sh: cv.Sheet, embed_font=True) -> str:
     for q in sh.prims:
         for p in (cv.split_symbols(q) if isinstance(q, cv.Text) else [q]):
             if isinstance(p, cv.Line):
-                out.append(f'<path class="{p.layer}" d="M{n(p.x1)} {n(H - p.y1)}L{n(p.x2)} {n(H - p.y2)}"/>')
+                own = f' style="stroke-dasharray:{" ".join(map(n, p.dash))}"' if p.dash else ""
+                out.append(f'<path class="{p.layer}"{own} d="M{n(p.x1)} {n(H - p.y1)}L{n(p.x2)} {n(H - p.y2)}"/>')
             elif isinstance(p, cv.Poly):
                 d = "M" + "L".join(f"{n(x)} {n(H - y)}" for x, y in p.pts) + ("Z" if p.closed else "")
                 fill = f' style="fill:{p.fill}"' if p.fill else ""
@@ -112,6 +113,9 @@ def write_pdf(sheets, path, title="Drawing set"):
                     c.setLineCap(0 if dash else 1)
                     cur = p.layer
                 if isinstance(p, cv.Line):
+                    if p.dash:
+                        c.setDash(list(p.dash))
+                        cur = None                       # the next line sets the pattern of its layer again
                     c.line(p.x1, p.y1, p.x2, p.y2)
                     continue
                 fill = getattr(p, "fill", None)

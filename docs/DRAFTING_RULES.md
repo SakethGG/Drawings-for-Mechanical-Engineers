@@ -14,7 +14,7 @@ to read it.**
 | Standard sheets with border, zones and centring marks | ISO A4 to A0, ANSI A to E. ISO zones count from the top left, ASME from the bottom right | inside-frame |
 | Title block bottom right, parts list stacked on top of it, revision table top right, notes in a free corner: bottom left for ISO, top left for ASME [N, G, S] | `frame.py`, `layout.py` | block-overlap |
 | Standard scales only [B, I46] | ISO sheets use the recommended series 1, 2, 5, 10, 20, 50 both ways (`standards.usable_scales`). 4:1, 1:2.5 and 1:25 step in only where the next recommended scale would be much smaller. The largest scale that fits and passes the checks wins. More than 10:1 only for parts smaller than 4 mm | standard-scale |
-| Two line widths, about 2:1 [M] | Outlines 0.5 mm, everything else 0.18 to 0.25 mm. One step wider on A1 and larger | eye |
+| Two line widths, about 2:1 [M] | Outlines 0.5 mm, everything else 0.18 to 0.25 mm. One step wider on A1 and larger. A chain line starts and ends with a long dash [B] | eye |
 | Text can be read on the print [N] | Capital height 2.5 mm on A4, 3 mm on A3, 3.5 mm on larger sheets | text-height |
 | One letter means one thing per sheet [N] | Views and details carry on after the datum letters. I, O, Q, S, X and Z are never used | datums |
 
@@ -34,6 +34,7 @@ to read it.**
 | Rule | How it is done here | Check |
 | --- | --- | --- |
 | Section through the axis when there are bores, counterbores or pockets | The plane that passes through the most hidden features. The cutting line is drawn on the neighbouring view, with arrows and letters | eye |
+| No specks | A stub of outline shorter than half its own width (0.25 mm) that ends in the open is a slip of the kernel and is left out. Short edges between two others stay | stray-line |
 | Every cut face is hatched, and no line runs across it | Nothing stands in front of a cut face, so a line inside it is a mistake of the kernel and is removed | empty-section, line-in-section |
 | Flats, keyways and splines on a shaft are shown in a cross-section | A free section beside the view. The depth is measured from the opposite side of the shaft, because that is how it is measured in the shop | eye |
 | Small features get an enlarged detail | Tooth forms and anything too small to read; 1.5 to 10 times the scale of the sheet | view-size |
@@ -62,12 +63,12 @@ origin of every dimension.
 | A hole is located in the view where it looks round [T, E] | Even when a hole in another face lines up with it and has the same coordinate | eye |
 | Baseline from the datum, no chains [T, E] | Chains add up their errors. Ordinate dimensions replace baseline ones when a side would get too crowded | crowding |
 | Dimension the view that shows the shape, not a hidden line [T, E] | A feature is dimensioned only in a view, section or detail in which it is visible. A hole that opens to the back belongs to the back view. If no planned view shows it, the opposite view is added, then a section wall is used, and the last resort is the note `HIDDEN IN ALL VIEWS` | needs-view |
-| Outside the outline, on the side nearest to the feature, shortest nearest to the part | First line 10 mm from the part, then every 6 to 7.5 mm [H]. Lanes grow outwards, so that dimension lines never cross | text-on-geometry, dimensions-cross |
+| Outside the outline, on the side nearest to the feature, shortest nearest to the part | First line 10 mm from the part, then every 8 mm [B], or 7 mm when more than five stand above each other. Extension lines pass the dimension line by 2 mm. Lanes grow outwards, so that dimension lines never cross | dimension-spacing, text-on-geometry, dimensions-cross |
 | Overall sizes are always there | In parentheses (reference) when they follow from other dimensions [T] | dimension-missing |
 | Pairs that are symmetric about a centre datum need one dimension | The distance across, centred on the axis | eye |
 | Sizes that belong together stand together | Both sides of a rib or a groove are located in the same view | eye |
 | Numbers are clean | Trailing zeros are dropped on metric sheets and kept on inch sheets | eye |
-| Text never touches a line, an outline or other text | A number slides along its dimension line, moves to the other end, or takes the next lane | text-overlap, text-on-line, text-on-geometry |
+| Text never touches a line, an outline or other text | A number slides along its dimension line, moves to the other end, or takes the next lane. It also stays off the extension lines of other dimensions | text-overlap, text-on-line, text-on-geometry |
 | ISO: text above the line, turned with it. ASME: text in the broken line, always horizontal [M] | `standard` option | eye |
 
 **When there is too much to say.** Complex printed or cast parts cannot be fully dimensioned on paper. The generator keeps
