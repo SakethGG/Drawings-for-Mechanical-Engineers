@@ -115,6 +115,13 @@ def test_a_speck_is_found_and_a_short_edge_is_not(cut_sheet):
     assert "stray-line" in rules()
 
 
+def test_a_section_whose_cutting_line_has_no_letters(cut_sheet):
+    sheet = copy.deepcopy(cut_sheet[0])
+    letter = next(v["label"] for v in sheet.views if v["label"].startswith("SECTION"))[-1]
+    sheet.prims.remove(next(p for p in sheet.prims if isinstance(p, Text) and p.role == "section" and p.s == letter))
+    assert "view-letters" in found(sheet, cut_sheet[1])
+
+
 def test_dimension_lines_too_close_together(sheet, good):
     a, b = max(sheet.dimlines, key=lambda q: math.dist(*q))
     n = (0, 4) if abs(a[1] - b[1]) < 1e-6 else (4, 0)

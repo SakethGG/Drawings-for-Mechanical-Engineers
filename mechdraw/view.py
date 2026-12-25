@@ -136,6 +136,7 @@ class View:
         self.rings = []                          # circles around the areas of detail views: text keeps off these
         self.marks = []                          # boxes around the arrows of cutting planes: leaders keep off these
         self.center_lines = []                   # (vertical?, position, low, high) of the axes that are drawn already
+        self.near = None                         # for a view that is placed freely: (view, point there) it belongs to
         self._edges = None
         b = proj.bounds()
         self.body = tuple(v * scale for v in b)

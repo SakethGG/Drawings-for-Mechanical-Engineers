@@ -16,6 +16,10 @@ def drawn(shape, **opts):
     return sheet, plan, o
 
 
+def sizes(sheet, view=None):
+    return {(d["axis"], round(d["value"], 2)) for d in sheet.dims if view in (None, d["view"])}
+
+
 @pytest.fixture(scope="module")
 def hub():
     return drawn(S.hub())
@@ -27,6 +31,19 @@ def test_nothing_runs_across_a_cut_face(hub):
         pr, cut, _ = cut_and_project(S.hub(), axis, 0.0, FRAMES[name])
         assert cut is not None
         assert not [k for k in pr.visible if LineString(k.points()).intersection(cut.buffer(-0.7)).length > 0.1]
+
+
+def test_a_single_view_cut_along_its_axis_needs_no_cutting_line():
+    sheet, plan, _ = drawn(S.cup())
+    assert plan.views == ["front"] and plan.sections
+    assert not any(w.startswith("SECTION") for w in S.words(sheet, "label"))
+
+
+def test_a_screw_hole_in_the_middle_is_not_a_main_bore():
+    s = S.fuse(S.box(80, 50, 10), S.box(10, 50, 60))
+    s = S.cut(s, S.cyl(6.6, 10, (0, 25, 40), "x"))
+    _, plan, _ = drawn(s)
+    assert not plan.datum_round                                 # its sizes start at a face
 
 
 # ---- holes

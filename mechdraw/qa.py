@@ -124,6 +124,11 @@ def check_sheet(sh, opts):
     elif not any(abs(sh.scale - s) < 1e-6 for s in usable_scales(opts.standard)) and opts.scale == "auto" and \
             not ((opts.parts.get(sh.meta.get("part")) or {}).get("plan") or {}).get("scale"):
         add("warning", "standard-scale", f"scale {sh.scale:g} is standard, but not one of the recommended ones")
+    marks = Counter(p.s for p, _ in texts if p.role in ("section", "dim"))
+    for v in sh.views:                                   # the reader has to find where a section, a detail or an arrow view belongs
+        m = re.match(r"(SECTION|DETAIL|VIEW) ([A-Z])\b", v.get("label") or "")
+        if m and marks[m[2]] < (2 if m[1] == "SECTION" else 1):
+            add("error", "view-letters", f"{m[0]} has no {'cutting line with two letters' if m[1] == 'SECTION' else 'letter'} on another view")
     vs = {v["name"]: v for v in sh.views}
     f = vs.get("front")
     if f:

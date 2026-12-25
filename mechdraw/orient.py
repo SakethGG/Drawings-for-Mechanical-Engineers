@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections import Counter
 
 import numpy as np
 
@@ -48,9 +49,11 @@ AXES = {"+x": (1, 0, 0), "-x": (-1, 0, 0), "+y": (0, 1, 0), "-y": (0, -1, 0), "+
 
 def _side_score(F):
     """How much of the detail faces the viewer, the top and the right in this orientation."""
-    w = {2: 3.0, 1: 1.6, 0: 1.0}
+    # What faces up or down counts little: a view from below costs nothing, a part on its head is hard to read.
+    w = {2: 3.0, 1: 0.6, 0: 1.0}
     s = 0.0
-    for h in F.holes:
+    kinds = {(h.ax, h.entry if not h.thru or h.cbore or h.csk else 0, h.spec()): h for h in F.holes}       # equal holes count once
+    for h in kinds.values():
         k = 1.0 + (1.5 if h.cbore or h.csk or not h.thru else 0)
         s += w[h.ax] * k * (1 if h.entry > 0 else -1 if (not h.thru or h.cbore or h.csk) else 0)
     for q in F.slots:
@@ -142,13 +145,17 @@ def orient(shape, plan=None, up="z"):
         for zax in range(3):
             a, b = others(zax)
             thin = S[zax] < 0.34 * min(S[a], S[b])
-            n_h = sum(1 for h in F.holes if h.ax == zax) + 2 * sum(1 for s in F.slots if s.ax == zax)
+            # Equal holes are one thing to say, so a long row of them does not outweigh the shape of the part.
+            kinds = Counter(h.spec() for h in F.holes if h.ax == zax) + Counter((s.w, s.cc) for s in F.slots if s.ax == zax)
+            n_h = sum(min(n, 3) for n in kinds.values()) + sum(1 for s in F.slots if s.ax == zax)
             prof = sum(1 for f in F.faces if f.kind == "plane" and f.ax not in (zax, -1)) * 0.25 \
                 + sum(1 for r in F.rounds if r.ax == zax) * 0.6 + sum(1 for q, _ in F.angled if q == zax) * 1.5 \
                 + sum(1 for c in F.chamfers if c[0] == zax) * 0.4 + sum(2 for m in F.bosses if m.ax == zax) \
                 + sum(4 for c in F.cyclic if c.ax == zax)
             area = S[a] * S[b] / max(S[0] * S[1], S[1] * S[2], S[0] * S[2])
-            cand.append((min(n_h, 12) * 0.7 + min(prof, 14) + 4 * area + 9 * (1 - fill[zax]) + (9 if thin else 0), zax))
+            # A part is drawn in its position of use: the front view looks at it from the side, not from above.
+            upright = 3 if native >= 0 and zax != native else 0
+            cand.append((min(n_h, 12) * 0.7 + min(prof, 20) + 4 * area + 9 * (1 - fill[zax]) + (9 if thin else 0) + upright, zax))
         zax = max(cand)[1]
         a, b = others(zax)
         xax = a if S[a] >= S[b] * 0.999 else b
@@ -166,7 +173,7 @@ def orient(shape, plan=None, up="z"):
             pl = [f for f in G.faces if f.kind == "plane" and f.ax == 1]
             lo = sum(f.area for f in pl if f.n[1] < 0 and abs(f.off - G.box[1]) < 1e-3)
             hi = sum(f.area for f in pl if f.n[1] > 0 and abs(f.off - G.box[4]) < 1e-3)
-            sc += 1.5 * ((lo > hi * 1.05) - (hi > lo * 1.05))
+            sc += 2.5 * ((lo > hi * 1.05) - (hi > lo * 1.05))
             if best is None or sc > best[0] + 1e-9:
                 best = (sc, tuple(x), tuple(z), (0, 0, 0))
     _, x, z, o = best

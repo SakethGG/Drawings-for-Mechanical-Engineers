@@ -23,7 +23,9 @@ to read it.**
 | Rule | How it is done here | Check |
 | --- | --- | --- |
 | As few views as define the part, and no fewer [E, M] | Each view must show a feature that no other view shows. A thin plate gets one view and a section | needs-view, eye |
-| The front view shows the most typical shape in the position of use | Outline, holes, steps and chamfers are scored for each side; the model's own "up" is kept. Turned parts lie on their side with the heavy end to the left, as in the lathe | eye |
+| The front view shows the most typical shape in the position of use [B] | Outline, holes, steps and chamfers are scored for each side, equal holes only once. The model's own "up" is kept and the broad seat is at the bottom. Turned parts lie on their side with the heavy end to the left, as in the lathe | eye |
+| A view that a section repeats is left out [B, L] | A flange with one cross hole needs the round view and the section, not the elevation as well. The section must show every hole and every edge that the dropped view showed | eye |
+| Centre lines in all views [B] | Every bore and boss of some size shows its axis in each view that sees it from the side. Lines on the same axis are joined into one. Parts that are given across the middle show the line of symmetry | eye |
 | Views line up and sit on the side that the projection method demands | First angle: the view from the right is on the left. Third angle: on the right. The symbol is in the title block | view-alignment, projection |
 | Hidden lines only where they add something [T] | Off as soon as a section shows the inside; on for simple parts with holes that no section cuts | eye |
 | No tangent edges [T] | Off. Option `tangent_edges` | eye |
@@ -33,7 +35,7 @@ to read it.**
 
 | Rule | How it is done here | Check |
 | --- | --- | --- |
-| Section through the axis when there are bores, counterbores or pockets | The plane that passes through the most hidden features. The cutting line is drawn on the neighbouring view, with arrows and letters | eye |
+| Section through the axis when there are bores, counterbores or pockets | The plane that explains the most, large bores before screw holes. The front view itself is cut when the part is the same on both sides of the plane. The cutting line on the neighbouring view is a thin chain line with thick ends, arrows and letters [B, I46]. A turned part that needs only one view is cut along its axis without label or cutting line | view-letters, eye |
 | No specks | A stub of outline shorter than half its own width (0.25 mm) that ends in the open is a slip of the kernel and is left out. Short edges between two others stay | stray-line |
 | Every cut face is hatched, and no line runs across it | Nothing stands in front of a cut face, so a line inside it is a mistake of the kernel and is removed | empty-section, line-in-section |
 | Flats, keyways and splines on a shaft are shown in a cross-section | A free section beside the view. The depth is measured from the opposite side of the shaft, because that is how it is measured in the shop | eye |
@@ -50,8 +52,8 @@ origin of every dimension.
 | --- | --- | --- |
 | A is the surface with the best support, B the next, C the last [N, M] | A is the largest flat outside face. Then comes the main bore, if one is the origin of an axis, then the other faces by size | datums |
 | Datums are surfaces that do a job in the assembly [G] | `mates.py` compares the parts. A bore or seat that carries a bearing comes first, then one that fits another part. `plan.mates` in the manifest names the partner | eye |
-| Symmetric and round parts are dimensioned from their centre [N] | No side face qualifies when the outline is round: then the main bore or boss is the origin | datums |
-| On turned parts A is the axis, B a shoulder or end face | The axis of the diameter that mates. Without an assembly: two equal seats either side of a shoulder, else the longest cylinder | datums |
+| Symmetric and round parts are dimensioned from their centre [N, B] | When the outline is round, or both halves are alike around a main bore, the sizes go across the middle. A screw hole that happens to be in the middle is not a main bore, and a screw hole is never a datum | datums |
+| On turned parts A is the axis, B a shoulder or end face | The axis of the diameter that mates. Without an assembly: two equal seats either side of a shoulder, else the cylinder that holds the part best, by area and by length against diameter. For a hub or flange that is the bore | datums |
 | The letter shows whether an axis or a surface is meant [G] | On the diameter dimension in line with its arrows, or on the size note of the bore: the axis. On a face or its extension line: the surface | eye |
 | The letter points at the datum itself [G] | The leader ends on the circle of the datum diameter. A bore that no view shows round gets its letter at the wall in the section, or in its row of the hole table | datums |
 

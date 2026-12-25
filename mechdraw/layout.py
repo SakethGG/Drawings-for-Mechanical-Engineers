@@ -76,7 +76,9 @@ def centre(boxes, area, taken):
 
 
 def free_spot(w, h, area, taken, prefer=(1, 1), step=4.0):
-    """Bottom-left corner of a free w x h rectangle nearest the preferred corner, or None."""
+    """Bottom-left corner of a free w x h rectangle nearest the preferred corner, or None.
+
+    prefer: a corner as (0..1, 0..1), or a list of points on the sheet to stay close to. In line with a point is better than beside it."""
     x0, y0, x1, y1 = area
     if w > x1 - x0 or h > y1 - y0:
         return None
@@ -85,7 +87,11 @@ def free_spot(w, h, area, taken, prefer=(1, 1), step=4.0):
     n, m = int((x1 - x0 - w) / step), int((y1 - y0 - h) / step)
     xs |= {x0 + i * (x1 - x0 - w) / max(n, 1) for i in range(0, n + 1, 3)}
     ys |= {y0 + i * (y1 - y0 - h) / max(m, 1) for i in range(0, m + 1, 3)}
-    tx, ty = x0 + prefer[0] * (x1 - x0 - w), y0 + prefer[1] * (y1 - y0 - h)
+    if isinstance(prefer, list):
+        aims, slant = prefer, 3.0
+        xs, ys = xs | {t[0] for t in aims}, ys | {t[1] for t in aims}
+    else:
+        aims, slant = [(x0 + prefer[0] * (x1 - x0 - w), y0 + prefer[1] * (y1 - y0 - h))], 1.0
     best = None
     for x in xs:
         if x < x0 - 1e-6 or x + w > x1 + 1e-6:
@@ -93,7 +99,7 @@ def free_spot(w, h, area, taken, prefer=(1, 1), step=4.0):
         for y in ys:
             if y < y0 - 1e-6 or y + h > y1 + 1e-6:
                 continue
-            d = abs(x - tx) + abs(y - ty)
+            d = min(slant * abs(x - tx) + abs(y - ty) for tx, ty in aims)
             if best and d >= best[0]:
                 continue
             if any(rects_hit((x, y, x + w, y + h), t, GAP * 0.6) for t in taken):

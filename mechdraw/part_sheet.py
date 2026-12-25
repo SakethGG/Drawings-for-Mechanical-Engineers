@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from types import SimpleNamespace
 
 import numpy as np
@@ -11,7 +11,7 @@ from . import raster
 from .canvas import Arc, Text
 from .features import AX, _vertices, bolt_circle, flank_angle, group_holes, others, r3, recesses, turned_axis
 from .frame import measure_notes, new_sheet, notes_block, revision_block, table, text_height, title_block
-from .layout import arrange, centre, commit, free_spot, translate
+from .layout import GAP, arrange, centre, commit, free_spot, translate
 from .orient import orient
 from .projection import DIRS, FRAMES, clip_circle, hlr_task, project, section
 from .jobs import run_many
@@ -23,6 +23,7 @@ AXN = {"x": 0, "y": 1, "z": 2}
 CENTRES = ("hole", "slot", "boss", "pattern centre")
 ASKED = 80                                       # weight of a dimension that the options ask for: more than any feature, less than the overall size
 LETTERS = "ABCDEFGHJKLMNPRTUVWY"         # I, O, Q, S, X and Z are not used: they read as numbers
+AXIS = 0.15                                      # a bore or boss of this share of the part size shows its axis in every view
 
 
 class PartPlan:
@@ -70,13 +71,15 @@ class PartPlan:
             if cut:
                 self._cross_sections(hidden, third)
             end = [h for h in axial if not h.thru or h.cbore] + [h for h in bore if h.cbore or not h.thru]
-            if axial or bore or sees[1] or sees[-1] or (hidden and not self.removed) or any(s.ax == 0 for s in F.slots):
+            cutbore = any(h.d > 0.1 * F.size[1] or not h.thru for h in bore)
+            # The section along the axis says all there is to say about a round bore. An end view would repeat it.
+            if axial or (bore and not (cut and cutbore)) or sees[1] or sees[-1] or (hidden and not self.removed) or any(s.ax == 0 for s in F.slots):
                 # Show the end that carries the detail.
                 self.best_end = e = sees[1] - sees[-1] + sum(h.entry for h in end if h in axial) + 0.5 * sum(h.entry for h in end if h in bore)
                 self.views.append("right" if e > 0 else "left" if e < 0 else ("right" if third else "left"))
             if any(h.ax == 1 for h in off) or any(s.ax == 1 for s in F.slots):
                 self.views.append("top")
-            if any(h.d > 0.1 * F.size[1] or not h.thru for h in bore) or axial:
+            if cutbore or axial:
                 self.sections["front"] = (2, 0.0)
         else:
             thin = F.size[2] < 0.2 * max(F.size[0], F.size[1])
@@ -168,26 +171,27 @@ class PartPlan:
             r["at"], r["view"] = r3((r["lo"] + r["hi"]) / 2 + 0.07 * (r["hi"] - r["lo"])), f"{'right' if third else 'left'}#{i}"
 
     def _pick_section(self, blind):
-        """One full section through the plane that explains the most internal detail."""
-        F = self.F
+        """One full section through the plane that explains the most internal detail. The main bore counts more than a screw hole."""
+        F, D = self.F, max(self.F.size)
         best = None
-        for h in blind or F.holes:
+        for h in F.holes:
             for ax in others(h.ax):
-                if ax == 2:                                 # would need to replace the front view
-                    continue
                 at = h.c[others(h.ax).index(ax)]
-                hit = [g for g in F.holes if g.ax != ax and abs(g.c[others(g.ax).index(ax)] - at) < 1e-2]
-                kinds = {(g.d, bool(g.cbore), bool(g.csk), g.thru) for g in hit}
-                score = 3 * sum(2 if (k[1] or k[2] or not k[3]) else 1 for k in kinds) + len(hit) * 0.5
-                nm = [v for v in self.views if DIRS[v][0] == ax]
+                middle = abs(at - (F.box[ax] + F.box[ax + 3]) / 2) < 1e-2
                 busy = any(g.ax == ax for g in F.holes + F.slots + F.bosses + F.cyclic)
-                score += (1.0 if nm else 0) - (1.5 if busy else 0) + 0.8 * F.size[1 if ax == 0 else 0] / max(F.size)
+                if ax == 2 and (busy or not middle or not self._mirrored(ax, at)):       # the front view itself is cut only when
+                    continue                                                             # that hides nothing: a symmetrical part
+                hit = [g for g in F.holes if g.ax != ax and abs(g.c[others(g.ax).index(ax)] - at) < 1e-2]
+                kinds = {(max([g.d] + [s[0] for s in g.steps]), bool(g.cbore), bool(g.csk), g.thru) for g in hit}
+                score = 3 * sum((2 if (k[1] or k[2] or not k[3]) else 1) * (0.2 + 4 * k[0] / D) for k in kinds) + 0.15 * min(4, len(hit))
+                nm = [v for v in self.views if DIRS[v][0] == ax]
+                score += (1.0 if nm else 0) + (1.0 if middle else 0) - (1.5 if busy else 0) + 0.8 * F.size[1 if ax == 0 else 0] / D
                 if best is None or score > best[0] + 1e-9:
                     best = (score, ax, r3(at), busy, nm)
         if not best:
             return
         _, ax, at, busy, nm = best
-        free = [n for n in {1: ("top", "bottom"), 0: ("right", "left")}[ax] if n not in self.views]
+        free = [n for n in {2: (), 1: ("top", "bottom"), 0: ("right", "left")}[ax] if n not in self.views]
         if nm and (not busy or not free):
             self.sections[nm[0]] = (ax, at)
         elif free:
@@ -195,6 +199,34 @@ class PartPlan:
                 self.views = ["front"]
             self.views.append(free[0])
             self.sections[free[0]] = (ax, at)
+
+    def _mirrored(self, ax, at):
+        """Is the part the same on both sides of this plane? Compared by its faces."""
+        def key(f, flip):
+            lo, hi = f.box[ax] - at, f.box[ax + 3] - at
+            u, v = others(ax)
+            return (f.kind, *(round(q, 1) + 0.0 for q in ((-hi, -lo) if flip else (lo, hi))), *(round(f.box[k], 1) + 0.0 for k in (u, v, u + 3, v + 3)))
+        return Counter(key(f, False) for f in self.F.faces) == Counter(key(f, True) for f in self.F.faces)
+
+    def _built_around_bore(self, ax, mid):
+        """Is the part the same on both sides of a main bore? That is a bore in the middle which is large, or has a round
+        outline of its own around it. A screw hole that happens to be in the middle does not count."""
+        F = self.F
+        for h in F.holes:
+            if h.ax == ax or abs(h.c[others(h.ax).index(ax)] - mid) > 1e-2:
+                continue
+            d = max([h.d] + [q[0] for q in h.steps])
+            hub = [m.r for m in F.bosses if m.ax == h.ax and math.dist([m.loc[k] for k in others(h.ax)], h.c) < 0.02] + \
+                  [q.r for q in F.rounds if q.convex and q.ax == h.ax and math.dist(q.c, h.c) < 0.02]
+            if d >= 0.3 * min(F.size[k] for k in others(h.ax)) or d >= AXIS * F.size[ax] and max(hub, default=0) > d / 2 + 1e-3:
+                return self._mirrored(ax, mid)
+        return False
+
+    def _inner_pairs(self, ax, mid):
+        """Distances from the middle of the faces and holes that come in pairs, the ends of the part included."""
+        F = self.F
+        at = [f.off for f in F.planes(ax) if id(f) not in F.taken] + [h.c[others(h.ax).index(ax)] for h in F.holes if h.ax != ax]
+        return {round(abs(v - mid), 2) for v in at if abs(v - mid) > 0.02}
 
     # ------------------------------------------------------------ datums
     def fit(self, d):
@@ -216,11 +248,17 @@ class PartPlan:
             # equal diameters either side of a larger one: bearing seats. Else the longest cylinder: the part is held by it.
             seats = [m.r for m in on for q in on if abs(m.r - q.r) < 1e-3 and m.hi < q.lo and
                      any(t.r > m.r + 1e-3 and m.hi - 1e-3 <= t.lo and t.hi <= q.lo + 1e-3 for t in on)]
-            self.axis_datum = max(seats) if seats else max(on, key=lambda m: m.area).r if on else None
+            hold = lambda d, area: area * min(1.0, area / (math.pi * d * d))          # a short collar holds an axis badly
+            self.axis_datum = max(seats) if seats else max(on, key=lambda m: hold(2 * m.r, m.area)).r if on else None
             bores = [(d, h) for h in F.holes if h.ax == 0 and math.hypot(*h.c) < 1e-2 for d, *_ in h.steps]
+            hub = [h for d, h in bores if h.thru and not seats and len(h.steps) == 1 and on]
+            if hub and hold(hub[0].d, math.pi * hub[0].d * (hub[0].hi - hub[0].lo)) > max(hold(2 * m.r, m.area) for m in on):
+                self.axis_datum = None                   # a hub sits on its bore
+                self.datum_round["A"] = (hub[0].d, 0, hub[0].c)
             best = max([(self.fit(2 * m.r)[:2], m.r, None) for m in on] + [(self.fit(d)[:2], d, h) for d, h in bores],
                        default=((0, 0), 0, None), key=lambda t: t[:2])
             if best[0][0]:
+                self.datum_round = {}
                 self.axis_datum = best[1] if best[2] is None else None
                 if best[2]:
                     self.datum_round["A"] = (best[1], 0, best[2].c)
@@ -236,6 +274,7 @@ class PartPlan:
             else:
                 self.origin[0] = r3(b[0])
         else:
+            base = max(area, key=area.get, default=(-1,))[0]        # the largest face is the seat of the part: heights start there
             rnd = []                                    # round features that stand in for a missing flat face
             for ax in range(3):
                 sect = F.size[(ax + 1) % 3] * F.size[(ax + 2) % 3]
@@ -244,14 +283,32 @@ class PartPlan:
                     a = sum(v for (k, off, pos), v in area.items() if k == ax and abs(off - val) < 2e-3)
                     opts.append((a > 0.05 * sect, a * (1.15 if first else 1), first, a, val))
                 ok, _, first, a, val = max(opts)
+                mid = (b[ax] + b[ax + 3]) / 2
+                if self._built_around_bore(ax, mid):    # then sizes go across the middle, from the bore
+                    ok = False
+                elif ok and ax != base and any(self._built_around_bore(k, (b[k] + b[k + 3]) / 2) for k in others(ax)) and \
+                        self._mirrored(ax, mid) and len(self._inner_pairs(ax, mid)) >= 2:
+                    self.origin[ax] = r3(mid)           # such a part is given across the middle the other way too
+                    continue
+                if not ok and not a:                              # a large face just short of the end, which something else sticks out of
+                    near = [(v, off, not pos) for (k, off, pos), v in area.items() if k == ax and v > 0.25 * sect and
+                            (b[ax + 3] - off if pos else off - b[ax]) < 0.15 * F.size[ax]]
+                    if near:
+                        ok, (a, val, first) = True, max(near)
                 if ok:
                     self.origin[ax] = r3(val)
                     self.datum_face[ax] = (a, val, not first)
                 else:                                   # rounded outline: locate from the main bore or boss
                     big = [(d, h.ax, h.c) for h in F.holes if h.ax != ax for d in [h.d] + [q[0] for q in h.steps]] + \
                           [(2 * m.r, m.ax, tuple(m.loc[k] for k in others(m.ax))) for m in F.bosses if m.ax != ax]
-                    if not big:
-                        self.origin[ax] = r3(b[ax])
+                    big = [q for q in big if self.fit(q[0])[0] or q[0] >= 0.1 * max(F.size)]      # a screw hole locates nothing
+                    if self._mirrored(ax, mid) and not any(abs(q[2][others(q[1]).index(ax)] - mid) < 2e-2 for q in big):
+                        self.origin[ax] = r3(mid)       # both halves are alike: sizes go across the middle
+                        continue
+                    if not big:                         # then a small end face will do, or the end of the outline
+                        self.origin[ax] = r3(val if a else b[ax])
+                        if a:
+                            self.datum_face[ax] = (a, val, not first)
                         continue
                     d, bx, c = max(big, key=lambda q: (self.fit(q[0])[:2], q))
                     self.origin[ax] = r3(c[others(bx).index(ax)])
@@ -584,6 +641,7 @@ class Dims:
         self._holes()
         self._slots()
         self._bosses()
+        self._axes()
         self._spheres()
         self._cyclic()
         self._cones()
@@ -741,6 +799,16 @@ class Dims:
             for h in F.holes:
                 if v in self.views and h.ax != sax and not central(h) and abs(h.c[others(h.ax).index(sax)] - at) < 1e-2:
                     self.views[v].center_line(self.pt(v, self.at(h.ax, h.c, h.lo)), self.pt(v, self.at(h.ax, h.c, h.hi)))
+
+    def _axes(self):
+        """The axis of every bore and boss of some size, in all views where it is seen from the side. Also where nothing else shows it."""
+        F, D = self.F, max(self.F.size)
+        round_ = [(h.ax, h.c, max([h.d] + [s[0] for s in h.steps]), h.lo, h.hi) for h in F.holes]
+        round_ += [(m.ax, tuple(m.loc[k] for k in others(m.ax)), 2 * m.r, m.lo, m.hi) for m in F.bosses]
+        for ax, c, d, lo, hi in round_:
+            for v in self.views:
+                if (d >= AXIS * D or self.views[v].show_hidden) and self.in_plane(v, ax) and not (self.p.turned and ax == 0 and math.hypot(*c) < 1e-2):
+                    self.views[v].center_line(self.pt(v, self.at(ax, c, lo)), self.pt(v, self.at(ax, c, hi)))
 
     def _hole_tables(self, groups, central):
         """Faces with many holes get a table with X, Y from the datums instead of a thicket of dimensions."""
@@ -1280,6 +1348,10 @@ class Dims:
             items = [i for i in items if i is not p and i is not q]
             self.model_defined.append((AX[ax], p.v, p.what))
         pairs = pairs[:keep]
+        lo_, hi_ = (view.body[k_] / view.s for k_ in ((0, 2) if hor else (1, 3)))
+        if pairs and not self.p.turned and abs(o * sg - (lo_ + hi_) / 2) < 0.02:       # sizes across the middle need the line of symmetry
+            e0, e1 = (view.body[k_] / view.s for k_ in ((1, 3) if hor else (0, 2)))
+            view.center_line(*(((o * sg, e0), (o * sg, e1)) if hor else ((e0, o * sg), (e1, o * sg))))
         for p, q in pairs:
             items = [i for i in items if i is not p and i is not q]
             if p.what == "tangent":                      # already given by the diameter
@@ -1362,6 +1434,8 @@ class PartSheet:
                 p.removed.remove(r)
         if not p.over.get("views"):
             self._reveal()
+            if not p.turned:
+                self._spare()
         self.iso = res[-1] if opts.isometric else None
         self.pic = iso_picture(sh, part.color, FRAMES[p.picture]) if opts.isometric and opts.shaded_iso else None
 
@@ -1382,6 +1456,24 @@ class PartSheet:
                 del d.views[v]
         p.views.sort(key=("front", "top", "bottom", "right", "left", "back").index)
 
+    def _spare(self):
+        """A plain view that a section from the other side makes superfluous, such as an elevation of a flange with one cross hole.
+        The section has to show every hole of that direction as a circle and every edge that would be dimensioned there."""
+        p, F = self.plan, self.plan.F
+        for w in [v for v in p.views if v != "front" and v not in p.sections]:
+            ax = DIRS[w][0]
+            s = next((v for v in p.sections if v != "front" and v in p.views and DIRS[v][0] == ax), None)
+            if not s or any(q.ax == ax for q in F.slots + F.bosses + F.cyclic + F.rounds) or any(a == ax for a, _ in F.angled) or \
+                    any(c[0] == ax for c in F.chamfers):
+                continue
+            now, d = (Dims(p, {v: SimpleNamespace(proj=self.proj[v], show_hidden=False) for v in vs}, {}) for vs in (p.views, [v for v in p.views if v != w]))
+            shows = lambda D, f: any(ip and D.seen(v, ip[0], f.off * ip[1], f.box) == 2 for v in D.views for ip in [D.in_plane(v, f.ax)])
+            if all(h.thru and not (h.cbore or h.csk or h.thread) and d.hole_view(h) == s for h in F.holes if h.ax == ax) and \
+                    all(shows(d, f) or not shows(now, f) for f in F.faces if f.kind == "plane" and f.ax >= 0 and f.ax != ax):
+                p.views.remove(w)
+                del self.proj[w]
+        p.seen = {}, {}
+
     def _hidden(self, v):
         m = self.opts.hidden_lines
         if v in self.plan.sections or m == "none":
@@ -1391,11 +1483,13 @@ class PartSheet:
     def make_views(self, scale, h, density, max_rows):
         o, p = self.opts, self.plan
         letters = p.letters()
-        names = {v: next(letters) for v in p.sections}
+        # A section that is the only view shows the axis of a turned part: no other view could carry its cutting line, and none is needed.
+        beside = lambda v, ax: any(w != v and abs(FRAMES[w][0][ax]) < .5 for w in p.views)
+        names = {v: next(letters) for v, (ax, _) in p.sections.items() if beside(v, ax)}
         views = {v: View(v, self.proj[v], scale, o, h, f"SECTION {names[v]}-{names[v]}" if v in names else "REAR VIEW" if v == "back" else "",
                          hidden=self._hidden(v), smooth=o.tangent_edges) for v in p.views}
         for v, (ax, at) in p.sections.items():
-            for w in sorted(p.views, key=lambda w: w in p.sections):         # an uncut view if there is one
+            for w in sorted(p.views, key=lambda w: w in p.sections) if v in names else ():         # an uncut view if there is one
                 if w == v:
                     continue
                 _, r, u = FRAMES[w]
@@ -1432,6 +1526,8 @@ class PartSheet:
             V.prims.append(Arc(*V.P(q["c"]), q["r"] * ks, layer="DIM"))
             c, r = V.P(q["c"]), q["r"] * ks
             V.body = (c[0] - r, c[1] - r, c[0] + r, c[1] + r)
+            if q["view"] in views:
+                V.near = (q["view"], q["c"], False)
             for tg, lines in q["calls"]:
                 V.callout(tg, lines, q.get("covers", ()))
             V.finish()
@@ -1457,6 +1553,7 @@ class PartSheet:
         body = V.proj.bounds()
         V.center_mark((0, 0), max(abs(q) for q in body))
         R = self.plan.radius_at(r["lo"] - 1e-2) or self.plan.radius_at(r["hi"] + 1e-2) or max(abs(q) for q in body)
+        V.near = ("front", (r["at"] * k, 0.0), True)
         by = defaultdict(set)
         for kind, f in r["items"]:
             if kind == "flat":
@@ -1610,7 +1707,7 @@ class PartSheet:
             spots, ok = [], True
             blocks = [("notes", w_n, h_n, (0, 1) if o.standard == "ASME" else (0, 0))] if notes else []
             blocks += [("table", t["w"], t["h"], (1, .8)) for t in tabs]
-            blocks += [("detail", V.bbox[2] - V.bbox[0], V.bbox[3] - V.bbox[1], (.9, .5)) for V in extra]
+            blocks += [("detail", V.bbox[2] - V.bbox[0], V.bbox[3] - V.bbox[1], self._beside(V, views, gx, gy) or (.9, .5)) for V in extra]
             for _, w, hh, pref in blocks:
                 q = free_spot(w, hh, area, taken, pref)
                 if q is None:
@@ -1638,6 +1735,9 @@ class PartSheet:
                     self.why += ", iso"
                     continue
             score = (iso[0] / scale * 2 if iso else 0) - abs(ax - .3) * 0.4 - abs(ay - .6) * 0.4
+            for V, q in zip(extra, spots[len(spots) - len(extra):]):         # a cross-section or detail far from its place is hard to read
+                want = self._beside(V, views, gx, gy)
+                score -= min(1.5, min(abs(q[0] - t[0]) + abs(q[1] - t[1]) for t in want) / 60) if want else 0
             if best is None or score > best[0]:
                 rest = [t for t in taken if t not in boxes] + ([(*iso[1], iso[1][0] + bw * iso[0], iso[1][1] + bh * iso[0])] if iso else [])
                 dx, dy = centre(boxes, area, rest)
@@ -1645,8 +1745,29 @@ class PartSheet:
                     own = (*spots[0], spots[0][0] + w_n, spots[0][1] + h_n)
                     now = [t for t in rest if t != own] + [(b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy) for b in boxes]
                     spots = [free_spot(w_n, h_n, area, now, blocks[0][3]) or spots[0]] + spots[1:]
+                for i, V in enumerate(extra, len(spots) - len(extra)):       # the views have moved: follow them
+                    w, hh = V.bbox[2] - V.bbox[0], V.bbox[3] - V.bbox[1]
+                    size = [(w_n, h_n)] * bool(notes) + [(t["w"], t["h"]) for t in tabs] + [(e.bbox[2] - e.bbox[0], e.bbox[3] - e.bbox[1]) for e in extra]
+                    now = fixed + [(b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy) for b in boxes] + \
+                        [(q[0], q[1], q[0] + size[j][0], q[1] + size[j][1]) for j, q in enumerate(spots) if j != i] + \
+                        ([(*iso[1], iso[1][0] + bw * iso[0], iso[1][1] + bh * iso[0] + (0 if iso[0] == scale else h * 1.3 + 4))] if iso else [])
+                    want = self._beside(V, views, gx + dx, gy + dy)
+                    spots[i] = want and free_spot(w, hh, area, now, want) or spots[i]
                 best = (score, gx + dx, gy + dy, spots, iso)
         return best
+
+    @staticmethod
+    def _beside(V, views, gx, gy):
+        """Where a free view should stand: a cross-section in line with its cutting plane, a detail next to the place it enlarges."""
+        if not V.near:
+            return None
+        src, p, plane = V.near
+        S = views[src]
+        x, y = S.origin[0] + gx + p[0] * S.s, S.origin[1] + gy + p[1] * S.s
+        w, h = V.bbox[2] - V.bbox[0], V.bbox[3] - V.bbox[1]
+        if plane:
+            return [(x + V.bbox[0], S.placed[1] + gy - GAP - h), (x + V.bbox[0], S.placed[3] + gy + GAP)]
+        return [(x - w / 2, y - h / 2)]
 
     @staticmethod
     def _max_rows(size, h):
