@@ -38,7 +38,7 @@ to read it.**
 | Section through the axis when there are bores, counterbores or pockets | The plane that explains the most, large bores before screw holes. The front view itself is cut when the part is the same on both sides of the plane. The cutting line on the neighbouring view is a thin chain line with thick ends, arrows and letters [B, I46]. A turned part that needs only one view is cut along its axis without label or cutting line | view-letters, eye |
 | No specks | A stub of outline shorter than half its own width (0.25 mm) that ends in the open is a slip of the kernel and is left out. Short edges between two others stay | stray-line |
 | Every cut face is hatched, and no line runs across it | Nothing stands in front of a cut face, so a line inside it is a mistake of the kernel and is removed | empty-section, line-in-section |
-| Flats, keyways and splines on a shaft are shown in a cross-section | A free section beside the view. The depth is measured from the opposite side of the shaft, because that is how it is measured in the shop | eye |
+| Flats, keyways and splines on a shaft are shown in a cross-section | A free section below the place of the cut. The keyway has its length in the long view, its width and depth in the cross-section [B]. The depth is measured from the opposite side of the shaft, because that is how it is measured in the shop | eye |
 | Small features get an enlarged detail | Tooth forms and anything too small to read; 1.5 to 10 times the scale of the sheet | view-size |
 | Shafts, screws, nuts, keys, pins and washers are not sectioned [S, M] | They stay whole in assembly sections | eye |
 | Neighbouring parts have different hatching [S, M] | Greedy colouring over angle and spacing. Thin parts are filled black. Hatching never leaves the cut area | hatching, eye |
@@ -64,9 +64,10 @@ origin of every dimension.
 | Every feature has a size and a location, each given once [T, E] | Sizes and positions come from recognised features of the solid | dimension-missing, duplicate-dimension |
 | A hole is located in the view where it looks round [T, E] | Even when a hole in another face lines up with it and has the same coordinate | eye |
 | From the datum, no chains [T, E]. Holes of one pattern belong together [B, L] | Faces and single holes are measured from the datum. In a pattern the first hole is measured from the datum and the next from the first one, because the spacing is what has to fit: `3X 20 (=60)` for equal steps. `dimension_style: baseline` turns this off. Ordinate dimensions take over when a side would get too crowded | crowding |
+| Diameters stand where the cylinder is seen as a rectangle, holes where they are round [B] | Turned parts carry the diameters of bores as well as of the outside in the section. Small holes get a note at the circle. A boss that no view shows round gets its Ø in the section | dimension-missing |
 | Dimension the view that shows the shape, not a hidden line [T, E] | A feature is dimensioned only in a view, section or detail in which it is visible. A hole that opens to the back belongs to the back view. If no planned view shows it, the opposite view is added, then a section wall is used, and the last resort is the note `HIDDEN IN ALL VIEWS` | needs-view |
 | Outside the outline, on the side nearest to the feature, shortest nearest to the part | First line 10 mm from the part, then every 8 mm [B], or 7 mm when more than five stand above each other. Extension lines pass the dimension line by 2 mm. Lanes grow outwards, so that dimension lines never cross | dimension-spacing, text-on-geometry, dimensions-cross |
-| Overall sizes are always there | In parentheses (reference) when they follow from other dimensions [T] | dimension-missing |
+| Overall sizes are always there | In parentheses (reference) when they follow from other dimensions [T, I46], such as `(130)` for two R17 ends that are 96 apart. Left out when a diameter already says the same | dimension-missing |
 | Pairs that are symmetric about a centre datum need one dimension | The distance across, centred on the axis | eye |
 | A rib gets its thickness, a groove its width [B] | One side is located from the datum and the size is measured from there: 25 and 10, not 25 and 35. The same holds for a collar on a shaft. A side that is also the end of the part is left to the overall size, so that no chain closes | dimension-missing |
 | Sizes that belong together stand together | Both sides of a rib or a groove are given in the same view | eye |
@@ -94,9 +95,9 @@ drawings of such parts do [J]. The checker reports it as `limited-dimension` and
 | Recesses inside a bore | `Ø24 X 14 LONG` at the wall in the section, with its distance from the datum | Without a section the note says `INSIDE Ø24 X 14 LONG` |
 | Holes on a circle | `6X Ø6.6 THRU` / `EQ SP ON Ø79 PCD` | Four holes in a square get linear dimensions, unless a bore, hub or round flange of a fair size is concentric with them [L]. Holes in line with each other, as in two flanges, read `6X Ø12 THRU` / `3 PLACES EQ SP ON Ø89 PCD` |
 | Holes on both sides | `6 EACH END`, `BOTH ENDS`, `NEAR SIDE`, `FAR SIDE` | Different counterbores at the two ends are told apart. A blind pattern that exists only on the far side gets its own view |
-| Threads | `12X M6 X 1 ↧14` | Only when a screw of the assembly sits in the hole, and always with a note to confirm it |
+| Threads | `12X M6 X 1 ↧14` | Only when a screw of the assembly sits in the hole, and always with a note to confirm it. Drawn with thick crests and thin roots, as three quarters of a circle from the end; the two lines are at least 0.7 mm apart and hatching runs to the thick one [I46] |
 | Many holes | Hole table with tags A1, A2, B1 … and X, Y from a marked origin [T] | From 9 holes and 11 different coordinates. When the table would fill the sheet (about 100 rows on A3), sizes and counts are given, only the largest holes are located, and the sheet refers to the CAD model |
-| Slots | `2X SLOT 9 X 22 THRU` | Width by overall length, located by the centre |
+| Slots | `2X SLOT 9 X 22 THRU` | Width by overall length, located by the centre. A keyway on a shaft gets linear dimensions instead of a note |
 | Chamfers | `2X 1.5 X 45°`, `1 X 45° ALL AROUND` | The short form only for 45° [T]. The number counts cuts, not faces: a chamfer that goes on around rounded corners is one, and one that closes a ring is `ALL AROUND`. Chamfers inside a bore count as well; at a small hole they stand in the callout of the hole, as a countersink |
 | Other cones | `.100 X 20°`, `Ø20 TO Ø14 X 12 LONG` | A narrow cone by its length and angle to the axis, a long one by its two diameters [T] |
 | Round notches across a wall | `4X R.130 X .060 DEEP` | Radius and depth from the end face [T] |
@@ -110,7 +111,7 @@ drawings of such parts do [J]. The checker reports it as `limited-dimension` and
 - They end with an arrow on an edge, or a dot on a surface.
 - 30 to 75 degrees, never horizontal or vertical, never along the hatching [M, E].
 - They do not cross each other, and cross a dimension line only when there is no other way. Check: leaders-cross.
-- A radial leader points at the centre of the circle [M].
+- A radial leader points at the centre of the circle [M, B]. At an outside radius it comes from outside, at a fillet from the open side, not through the material.
 - The arrow ends on a line that is drawn. Where a round end merges into the rest of the part, only the arc that can be
   seen carries the arrow. Check: leader-target.
 - A leader never meets the arrow of a cutting plane, or the two read as one.

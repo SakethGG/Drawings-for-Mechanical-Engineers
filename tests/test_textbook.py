@@ -25,6 +25,24 @@ def hub():
     return drawn(S.hub())
 
 
+@pytest.fixture(scope="module")
+def block():
+    return drawn(S.bearing_block())
+
+
+@pytest.fixture(scope="module")
+def key():
+    return drawn(S.keyed_shaft())
+
+
+# ---- turned parts
+def test_a_hub_shows_its_diameters_in_the_section(hub):
+    sheet, plan, _ = hub
+    assert {("Ø", 140), ("Ø", 70), ("Ø", 38)} <= {(d["axis"], d["value"]) for d in sheet.dims if d["view"] == "front" and d["kind"] == "linear"}
+    assert "front" in plan.sections and plan.describe()["round_datums"]["A"]["diameter"] == 38          # it sits on its bore
+    assert "EQ SP ON Ø108 PCD" in S.words(sheet, "dim")
+
+
 def test_nothing_runs_across_a_cut_face(hub):
     """The kernel once drew the edge of the fillet, which lies behind the cut face, as a visible line."""
     for name, axis in (("front", 2), ("top", 1)):
@@ -33,10 +51,27 @@ def test_nothing_runs_across_a_cut_face(hub):
         assert not [k for k in pr.visible if LineString(k.points()).intersection(cut.buffer(-0.7)).length > 0.1]
 
 
+def test_a_keyway_has_its_length_in_the_long_view_and_the_rest_in_the_cross_section(key):
+    sheet, plan, _ = key
+    assert ("x", 30) in sizes(sheet, "front")
+    cut = next(v["name"] for v in sheet.views if v["name"].startswith("section"))
+    values = {v for _, v in sizes(sheet, cut)}
+    assert {8, 26} <= values                                   # width, and depth from the far side of the Ø30 shoulder
+    assert not any("SLOT" in w for w in S.words(sheet, "dim"))
+
+
 def test_a_single_view_cut_along_its_axis_needs_no_cutting_line():
     sheet, plan, _ = drawn(S.cup())
     assert plan.views == ["front"] and plan.sections
     assert not any(w.startswith("SECTION") for w in S.words(sheet, "label"))
+
+
+# ---- cast and welded shapes
+def test_a_bearing_block_stands_on_its_base_and_is_sized_across_the_middle(block):
+    sheet, plan, _ = block
+    assert plan.describe()["origin"]["y"] == plan.F.box[1]      # heights start at the seat
+    assert {("x", 150), ("x", 126), ("y", 15), ("y", 60)} <= sizes(sheet)
+    assert "R30" in S.words(sheet, "dim") and "(90)" in S.words(sheet, "dim")
 
 
 def test_a_screw_hole_in_the_middle_is_not_a_main_bore():

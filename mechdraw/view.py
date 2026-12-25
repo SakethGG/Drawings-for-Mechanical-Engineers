@@ -601,7 +601,8 @@ class View:
 
     # ------------------------------------------------------------ callouts
     def callout(self, targets, lines, covers=(), kind="note", balloon=None, datum=None):
-        """Leader note. targets: [(centre, radius)] in model units; the best-placed one is used.
+        """Leader note. targets: [(centre, radius)] in model units; the best-placed one is used. A target may carry a third
+        item: the direction in which the open side lies, so that the leader does not come through the material.
         datum: letter of a datum symbol that stands on the shoulder of the leader."""
         self.calls.append(dict(t=targets, lines=lines, covers=covers, kind=kind, balloon=balloon, datum=datum))
 
@@ -629,7 +630,7 @@ class View:
         x0, y0, x1, y1 = self.body
         # Targets nearest the outline go first: they have the fewest alternatives.
         def slack(c):
-            return min(min(p[0] * self.s - x0, x1 - p[0] * self.s, p[1] * self.s - y0, y1 - p[1] * self.s) for p, _ in c["t"])
+            return min(min(p[0] * self.s - x0, x1 - p[0] * self.s, p[1] * self.s - y0, y1 - p[1] * self.s) for p, *_ in c["t"])
         for c in sorted(self.calls, key=slack):
             if c["balloon"] is not None:
                 R = h * 1.35
@@ -640,7 +641,7 @@ class View:
                 w = max(text_width(t, h) for t in c["lines"])
                 hh = len(c["lines"]) * h * 1.5 - h * 0.5
             cands, spare = [], []
-            for (p, r) in c["t"][:8]:
+            for p, r, *open_ in c["t"][:8]:
                 px, py = self.P(p)
                 drawn = self._drawn(p, r) if r else None
                 r *= self.s
@@ -674,6 +675,8 @@ class View:
                             ang = abs(math.degrees(math.atan2(gy - py, gx - px))) % 90
                             if min(ang, 90 - ang) < 8:
                                 cost += 12
+                            if open_ and (gx - px) * open_[0][0] + (gy - py) * open_[0][1] < 0.2 * d * math.hypot(*open_[0]):
+                                cost += 25
                             meets = drawn is None or drawn[round(math.degrees(math.atan2(gy - py, gx - px))) % 360]
                             (cands if meets else spare).append((cost, gx, gy, sh, box, px, py, r, d))
             for part in (cands, spare):                  # the arrow has to meet a line that is drawn, if there is any room for that

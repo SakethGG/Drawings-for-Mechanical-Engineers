@@ -32,6 +32,7 @@ def usable_scales(standard="ISO"):
 DIM_FIRST, DIM_STEP, DIM_STEP_TIGHT, DIM_LANES = 10.0, 8.0, 7.0, 5
 EXT_GAP, EXT_PAST = 0.8, 2.0                        # extension line: gap to the part, and how far it passes the dimension line
 SPECK = 0.25                                        # an outline shorter than half its own width shows nothing: a slip of the kernel
+THREAD_GAP = 0.7                                    # ISO 6410: smallest distance between the crest and the root line of a thread
 
 
 def scale_text(s):

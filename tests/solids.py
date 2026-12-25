@@ -186,3 +186,13 @@ def hub():
     return cut(s, cyl(38, 54, axis="x"), *(cyl(13, 19, (0, y, z), "x") for y, z in ring(4, 108)))
 
 
+def bearing_block():
+    """Base 150 x 60 x 15 with two holes, an upright with a round top around a Ø32 bore, and two ribs."""
+    rib = lambda pts: moved(tilted(prism(pts, 12), (0, 0, 0), (1, 0, 0), 90), (0, 36, 0))
+    s = fuse(box(150, 60, 15), box(60, 60, 45, (45, 0, 15)), cyl(60, 60, (75, 0, 60), "y"), rib([(24, 15), (46, 15), (46, 55)]), rib([(126, 15), (104, 15), (104, 55)]))
+    return cut(s, cyl(32, 60, (75, 0, 60), "y"), cyl(12, 15, (12, 30, 0)), cyl(12, 15, (138, 30, 0)))
+
+
+def keyed_shaft():
+    """The shaft with a keyway 8 x 30 x 4 in its shoulder."""
+    return cut(shaft(), slot(30, 8, 4, (45, 0, 15)))

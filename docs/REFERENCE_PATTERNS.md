@@ -62,6 +62,7 @@ The middle column is what the sources state or show. The right column is what th
 | Extension line past the dimension line | 1 mm, 2 to 3 mm (H), about 3 mm (B) | 2 mm |
 | First dimension line from the part | at least 10 mm (H) | 10 mm |
 | Spacing of dimension lines | at least 6 or 7 mm (H), 8 mm (B), about 10 mm (O) | 8 mm, 7 mm with more than five in a stack |
+| Lines of a thread | at least 0.7 mm apart (I46) | 0.7 mm |
 | Leaders | at an angle (M), at least 30 degrees to the line they touch (B) | 30, 45, 60 or 75 degrees preferred |
 | Scale of a tooth detail | 20:1 beside a 4:1 view (O) | 1.5 to 10 times the sheet scale |
 

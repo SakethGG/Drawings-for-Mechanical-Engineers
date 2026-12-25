@@ -8,14 +8,14 @@ from types import SimpleNamespace
 import numpy as np
 
 from . import raster
-from .canvas import Arc, Text
+from .canvas import Arc, Line, Text
 from .features import AX, _vertices, bolt_circle, flank_angle, group_holes, others, r3, recesses, turned_axis
 from .frame import measure_notes, new_sheet, notes_block, revision_block, table, text_height, title_block
 from .layout import GAP, arrange, centre, commit, free_spot, translate
 from .orient import orient
 from .projection import DIRS, FRAMES, clip_circle, hlr_task, project, section
 from .jobs import run_many
-from .standards import ANSI_SERIES, ISO_SERIES, SHEETS, mass_text, parse_scale, scale_text, usable_scales
+from .standards import ANSI_SERIES, ISO_SERIES, SHEETS, THREAD_GAP, mass_text, parse_scale, scale_text, usable_scales
 from .view import View, fmt
 
 base = lambda v: v.split("#")[0]              # "right#0" is a cut across a shaft, seen like the right view
@@ -24,6 +24,7 @@ CENTRES = ("hole", "slot", "boss", "pattern centre")
 ASKED = 80                                       # weight of a dimension that the options ask for: more than any feature, less than the overall size
 LETTERS = "ABCDEFGHJKLMNPRTUVWY"         # I, O, Q, S, X and Z are not used: they read as numbers
 AXIS = 0.15                                      # a bore or boss of this share of the part size shows its axis in every view
+BORE = 12.0                                      # mm on paper: from here on the diameter of a bore fits as a dimension on its section
 
 
 class PartPlan:
@@ -375,6 +376,11 @@ class PartPlan:
 
 
 # ----------------------------------------------------------- dimension plan
+def major(h):
+    """Major diameter of a threaded hole, from its designation."""
+    return float(h.thread.split(" ")[0][1:])
+
+
 class Dims:
     """Turns features into dimension requests on the views. Each location is given once, from the datums.
 
@@ -389,6 +395,7 @@ class Dims:
         self.required, self.notes = {}, []
         self.unplaced, self.buried, self.missed = [], [], []         # notes without room, features that no view shows, unmet wishes
         self.model_defined, self.tables, self.rows, self.details, self._edges = [], [], {}, [], {}
+        self._fixed = {}
         self._round, self._shown = plan.seen             # what each view shows does not depend on the scale
         self.round_datums = dict(plan.datum_round) if plan.opts.datums else {}         # letters that still need a place
         self.leaders = defaultdict(int)
@@ -606,7 +613,9 @@ class Dims:
         self.pos = defaultdict(list)
         F, b, turned = self.F, self.F.box, self.p.turned
         self.model_defined += [("lettering", None, "engraved mark")] * F.tiny
-        self.model_defined += [("angle", None, "compound angle")] * len(F.skew) + [("angle", None, "drafted corner")] * len(F.corners)
+        # A fillet has a radius, whichever way it runs. Everything else at a compound angle is left to the model.
+        self.fillets = [r3(f.r) for f in F.skew if f.kind == "cyl" and f.sweep < 3.2 and f.r < 0.1 * max(F.size)]
+        self.model_defined += [("angle", None, "compound angle")] * (len(F.skew) - len(self.fillets)) + [("angle", None, "drafted corner")] * len(F.corners)
         if turned:
             self._turned()
         bores = [(h.ax, h.c, max([h.d] + [s[0] for s in h.steps]), h.lo, h.hi) for h in F.holes]
@@ -625,7 +634,7 @@ class Dims:
             if turned and ax != 0:
                 continue
             for v in (b[ax], b[ax + 3]):                 # overall size, also for rounded ends
-                tangent = any(m.ax != ax and abs(abs(v - m.loc[ax]) - m.r) < 5e-3 for m in F.bosses) or \
+                tangent = any(m.ax != ax and abs(abs(v - m.loc[ax]) - m.r) < 5e-3 for m in F.bosses) or self._round_end(ax, v) or \
                     not turned and any(f.kind == "sphere" and abs(abs(v - f.loc[ax]) - f.r) < 5e-3 for f in F.faces)
                 self.loc(ax, v, None, b, "tangent" if tangent else "extent", 100)
         for ax, f in F.angled:                           # sloping faces: both ends of the edge, at the real corner
@@ -649,6 +658,21 @@ class Dims:
         self._chamfers()
         self._asked()
         self._emit()
+
+    def _located(self, ax):
+        """Circles around `ax` whose centre has a place of its own: [(centre, radius)] of bosses and of outlines around a hole or boss."""
+        if ax not in self._fixed:
+            F, (a, k) = self.F, others(ax)
+            mids = [h.c for h in F.holes if h.ax == ax] + [(m.loc[a], m.loc[k]) for m in F.bosses if m.ax == ax]
+            self._fixed[ax] = [((m.loc[a], m.loc[k]), m.r) for m in F.bosses if m.ax == ax] + \
+                              [(r.c, r.r) for r in F.rounds if r.ax == ax and r.convex and any(math.dist(r.c, c) < 0.02 for c in mids)], mids
+        return self._fixed[ax]
+
+    def _round_end(self, ax, v):
+        """Does the part end here in an arc around a hole or boss, without a flat? Then its place and radius say it all."""
+        if any(abs(f.off - v) < 5e-3 for f in self.F.planes(ax)):
+            return False
+        return any(abs(abs(v - c[others(k).index(ax)]) - r) < 5e-3 for k in others(ax) for c, r in self._located(k)[0])
 
     def _asked(self):
         """Single dimensions that the options add or drop. The numbers are positions in the drawing frame, as in `no_size` of the manifest."""
@@ -736,7 +760,7 @@ class Dims:
                 free -= len(groups[k][0])
                 placed.add(k)
         for k, (g, twins, v) in enumerate(groups):
-            if k in tabled:
+            if k in tabled or central(g[0]) and len(g) == 1 and not twins and self._bore_dims(g[0]):
                 continue
             h = g[0]
             entry = self.faces_view(h)
@@ -766,10 +790,7 @@ class Dims:
                         tg.append((P, R))
                     if v not in self.crowded or k in placed:
                         view.center_mark(P, R)
-                    if q.thread:                         # thread convention: 3/4 circle at the major diameter
-                        m = float(q.thread.split(" ")[0][1:])
-                        if m * view.s > 1.5:
-                            view.prims.append(Arc(P[0] * view.s, P[1] * view.s, m / 2 * view.s, 100, 370, "THREAD"))
+                    self._thread_end(v, q, P)
                 self.call(v, tg, lines, covers, 9, letter)
             elif cuts:                                   # hidden from outside, but the section shows its wall
                 cut, letter = next(((c, L) for q, c in cuts for L in [self.round_datum(q.ax, q.c, [q.d])] if L), (cuts[0][1], None))
@@ -799,6 +820,50 @@ class Dims:
             for h in F.holes:
                 if v in self.views and h.ax != sax and not central(h) and abs(h.c[others(h.ax).index(sax)] - at) < 1e-2:
                     self.views[v].center_line(self.pt(v, self.at(h.ax, h.c, h.lo)), self.pt(v, self.at(h.ax, h.c, h.hi)))
+                    self._thread_side(v, h, sax)
+
+    def _thread_end(self, v, h, P):
+        """Thread seen along its axis: three quarters of a thin circle at the major diameter (ISO 6410)."""
+        view = self.cuts.get(v) or self.views[v]
+        if h.thread and major(h) * view.s > 1.5:
+            r = max(major(h) / 2 * view.s, h.d / 2 * view.s + THREAD_GAP)
+            view.prims.append(Arc(P[0] * view.s, P[1] * view.s, r, 100, 370, "THREAD"))
+
+    def _thread_side(self, v, h, sax):
+        """Thread in a section: thin lines at the major diameter. The hatching runs on to the hole."""
+        view, k = self.views[v], 3 - h.ax - sax
+        if not h.thread or major(h) * view.s <= 1.5:
+            return
+        off = max(major(h) / 2, h.d / 2 + THREAD_GAP / view.s)
+        _, lo, hi = next((s for s in h.steps if abs(s[0] - h.d) < 5e-3), (h.d, h.lo, h.hi))
+        for sg in (1, -1):
+            c = list(h.c)
+            c[others(h.ax).index(k)] += sg * off
+            view.prims.append(Line(*view.P(self.pt(v, self.at(h.ax, c, lo))), *view.P(self.pt(v, self.at(h.ax, c, hi))), "THREAD"))
+
+    def _bore_dims(self, h):
+        """The through bore of a turned part, dimensioned like its outside: diameters across the section, and the depth of every step
+        from the face it is bored from. False when a note says it better: small, blind, threaded or closed-in bores."""
+        V = self.views["front"]
+        st = sorted(h.steps or [(h.d, h.lo, h.hi)], key=lambda s: s[1])
+        if "front" not in self.p.sections or not h.thru or h.thread or h.core or h.csk or h.odd or min(s[0] for s in st) * V.s < BORE:
+            return False
+        reach = [([s for s in ("left",) if all(q[0] >= d - 1e-3 for q in st[:i])] + [s for s in ("right",) if all(q[0] >= d - 1e-3 for q in st[i + 1:])])
+                 for i, (d, lo, hi) in enumerate(st)]
+        if not all(reach):
+            return False
+        letter = self.round_datum(0, h.c, [s[0] for s in st])
+        for (d, lo, hi), sides in zip(st, reach):
+            side = min(sides, key=lambda s: ((hi if s == "right" else lo) not in (h.lo, h.hi), len(V.linear[s])))
+            x, L = hi if side == "right" else lo, letter if letter and abs(self.p.datum_round[letter][0] - d) < 5e-3 else None
+            V.dim(side, -d / 2, d / 2, x, x, d, "Ø", axis="Ø", datum=L)
+            self.required[("Ø", r3(d))] = "bore"
+            if len(sides) == 1 and len(st) > 1:          # bored from this end, down to a shoulder
+                a, b = (lo, h.hi) if side == "right" else (h.lo, hi)
+                if (AX[0], r3(b - a)) not in self.required:
+                    V.dim("top", a, b, d / 2, d / 2, b - a, axis=AX[0])
+                    self.required[(AX[0], r3(b - a))] = "bore depth"
+        return True
 
     def _axes(self):
         """The axis of every bore and boss of some size, in all views where it is seen from the side. Also where nothing else shows it."""
@@ -841,6 +906,7 @@ class Dims:
                     P = self.pt(v, self.at(ax, h.c, h.hi))
                     R = self.hole_rim(v, h)
                     view.center_mark(P, R, 1.2)
+                    self._thread_end(v, h, P)
                     view.tag(P, R, f"{L}{j}")
                     d = ((P[0] - O[0]) * sx, (P[1] - O[1]) * sy)            # negative when the hole lies behind the origin
                     rows.append([f"{L}{j}", self.f(d[0]), self.f(d[1]), size])
@@ -873,6 +939,18 @@ class Dims:
                 continue
             view, tg = self.views[v], []
             a, k = others(ax)
+            if self.p.turned and shown and d == 0 and entry == DIRS[v][1]:       # keyway: length here, width and depth on the cross-section
+                (_, sg), up = self.in_plane(v, 0), {"bottom": "top", "top": "bottom"}[self.side(v, True)]
+                for s in ss:
+                    x0, x1, r = s.c[0] - cc / 2 - w / 2, s.c[0] + cc / 2 + w / 2, w / 2
+                    for x in (x0 + r, x1 - r):
+                        view.center_mark(self.pt(v, self.at(ax, (x, s.c[1]), s.hi)), r, 1.5)
+                    near = min((x0, x1), key=lambda x: abs(x - self.p.origin[0]))
+                    self.loc(0, near, ax, self.span(ax, (near, s.c[1]), s.lo, s.hi), "slot", 60)
+                    view.dim(up, x0 * sg, x1 * sg, 0.0, 0.0, cc + w, axis=AX[0])
+                    self.required[(AX[0], r3(cc + w))] = "slot length"
+                    self.required[("slot", w)] = "slot width"
+                continue
             for s in ss:
                 P = self.pt(v, self.at(ax, s.c, s.hi))
                 ends = [P]
@@ -905,6 +983,8 @@ class Dims:
                 by[self.view_along(ax, 0, lambda v: self.rim(v, self.pt(v, self.at(ax, c, m.hi)), {m.r}))].append((c, m))
             for v, group in by.items():
                 t = (f"{len(group)}X " if len(group) > 1 else "") + f"Ø{self.f(d)}"
+                if not v and self._boss_side(ax, d, group):
+                    continue
                 if not v:                                # buried: say so instead of pointing at nothing
                     self.model_defined += [("Ø", d, "boss")] * len(group)
                     continue
@@ -921,6 +1001,31 @@ class Dims:
                     q = self.p.datum_round[letter][2]
                     tg = [t_ for t_, (c, _) in zip(tg, group) if math.dist(c, q) < 0.02]
                 self.call(v, tg, [t], [("Ø", d)], 8, letter)
+
+    def _boss_side(self, ax, d, group):
+        """A boss that no view shows round, such as one on the far side, gets its diameter where it is seen from the side."""
+        (c, m), F = group[0], self.F
+        for w in sorted(self.views, key=lambda w: w not in self.p.sections):
+            along = self.in_plane(w, ax)
+            if not along:
+                continue
+            a = next(k for k in others(ax) if self.in_plane(w, k))
+            i, sg = self.in_plane(w, a)
+            mid = c[others(ax).index(a)]
+            end = m.hi if F.box[ax + 3] - m.hi <= m.lo - F.box[ax] else m.lo             # the free end
+            box = self.span(ax, c, m.lo, m.hi, m.r)
+            if not all(self.seen(w, i, q * sg, box) == 2 for q in (mid - m.r, mid + m.r)):
+                continue
+            e = end * along[1]
+            side = (("left", "right") if along[0] == 0 else ("bottom", "top"))[(end == m.hi) == (along[1] > 0)]
+            self.views[w].dim(side, *sorted((mid * sg - m.r, mid * sg + m.r)), e, e, d, (f"{len(group)}X " if len(group) > 1 else "") + "Ø", axis="Ø")
+            self.required[("Ø", d)] = "boss"
+            for q, _ in group:
+                for k, x in zip(others(ax), q):
+                    if self.in_plane(w, k):
+                        self.loc(k, x, w, self.span(ax, q, m.lo, m.hi, m.r), "boss", 50, ("boss", ax, d))
+            return True
+        return False
 
     def _spheres(self):
         g = defaultdict(list)
@@ -1026,6 +1131,9 @@ class Dims:
                 g[(r.ax, r3(r.r))].append(r)
         cross = self._cutouts() if self.p.turned else []
         off = {ax: {r3(f.off) for f in F.planes(ax)} | {r3(F.box[ax]), r3(F.box[ax + 3])} for ax in range(3)}
+        circles = defaultdict(set)
+        for m in F.bosses:
+            circles[m.ax].add((tuple(r3(m.loc[k]) for k in others(m.ax)), r3(m.r)))
         order = sorted(g.items(), key=lambda kv: -kv[0][1] * (1 + 0.3 * len(kv[1])))
         limit = max(1, round(4 * self.density)) if len(order) > 5 else 5
         rest, shown = cross, 0
@@ -1040,8 +1148,17 @@ class Dims:
             uniq = {(r3(x.c[0]), r3(x.c[1])): x for x in rs if mid(x) in seen or mid(x, 1) in seen}
             tg = []
             for c, x in uniq.items():
-                tg.append((self.pt(v, mid(x) if mid(x) in seen else mid(x, 1)), 0))
-                tangent = all(any(abs(abs(q - o) - r) < 6e-3 for o in off[i]) for i, q in ((a, c[0]), (k, c[1])))
+                C = self.pt(v, self.at(ax, c, x.at))
+                if x.convex and 3 <= r * self.views[v].s <= 40 and self.views[v]._drawn(C, r) is not None:
+                    tg.append((C, r))                    # an outside radius: the leader points at the centre
+                else:
+                    P = self.pt(v, mid(x) if mid(x) in seen else mid(x, 1))
+                    sg = 1 if x.convex else -1           # from the open side: outside of an edge, inside of a corner
+                    tg.append((P, 0, (sg * (P[0] - C[0]), sg * (P[1] - C[1]))))
+                touch = sum(any(abs(abs(q - o) - r) < 6e-3 for o in off[i]) for i, q in ((a, c[0]), (k, c[1])))
+                touch += sum(any(abs(math.dist(c, m) - q) < 6e-3 for q in (R + r, abs(R - r))) for m, R in circles.get(ax, ()))
+                # Two lines or circles that it touches fix the centre, and so does a hole or boss around the same centre.
+                tangent = touch >= 2 or any(math.dist(m, c) < 0.02 for m in self._located(ax)[1])
                 inside = all(F.box[i] <= q <= F.box[i + 3] for i, q in ((a, c[0]), (k, c[1])))
                 if not tangent and inside and len(uniq) <= 4 and not self.p.turned:
                     bx = self.span(ax, c, x.at, x.at)
@@ -1051,7 +1168,7 @@ class Dims:
             if not self.call(v, tg, [(f"{len(uniq)}X " if len(uniq) > 1 else "") + f"R{self.f(r)}"], [("R", r)], 4):
                 self.model_defined.pop()
                 rest.append(r)
-        rest += self._fillets(max(1, limit - shown))
+        rest += self._fillets(max(1, limit - shown)) + self.fillets
         self._sizes_note("UNMARKED FILLETS AND ROUNDS", rest, lambda v: f"R{self.f(v)}")
 
     def _cutouts(self):
@@ -1101,9 +1218,10 @@ class Dims:
             dx, dr = (sum(e[i] for e in ends) / len(ends) - c for i, c in ((0, f.loc[0]), (1, f.r)))
             d = math.hypot(dx, dr) or 1
             P = (f.loc[0] + dx / d * f.r2, f.r + dr / d * f.r2)                            # the middle of the arc
-            g[r3(f.r2)][(r3(P[0]), r3(P[1]))] = P
+            sg = -1 if f.concave else 1
+            g[r3(f.r2)][(r3(P[0]), r3(P[1]))] = (*P, sg * dx, sg * dr)
         for r, spots in sorted(g.items(), key=lambda kv: (-len(kv[1]), -kv[0])):
-            tg = [(q, 0) for P in spots.values() for q in (self.pt("front", (P[0], P[1], 0)), self.pt("front", (P[0], -P[1], 0)))]
+            tg = [(self.pt("front", (x, k * y, 0)), 0, self.pt("front", (dx, k * dy, 0))) for x, y, dx, dy in spots.values() for k in (1, -1)]
             tg = [t for t in tg if self.on_edge("front", t[0])]
             if limit <= 0 or r * V.s < 0.7 or not tg or \
                     not self.call("front", tg, [(f"{len(spots)}X " if len(spots) > 1 else "") + f"R{self.f(r)}"], [("R", r)], 4):
@@ -1379,6 +1497,12 @@ class Dims:
             far = [max(abs(self._start(v, b, hor, s) - edge[s]) for b in boxes) for s in (d0, d1)]
             return d1 if style != "ordinate" and far[1] + 0.25 * deep < far[0] else d0
 
+        lo, hi = F.box[ax], F.box[ax + 3]
+        if lo + 1e-3 < o < hi - 1e-3 and not self.p.turned:                # round ends either side of a centre: the overall size says it once
+            ends = [i for i in items if i.what == "tangent" and min(abs(i.v - lo), abs(i.v - hi)) < 6e-3]
+            items = [i for i in items if not any(i is e for e in ends)]
+            if ends and any(m.ax != ax and abs(m.loc[ax] - (lo + hi) / 2) < 5e-3 and abs(2 * m.r - (hi - lo)) < 0.02 for m in F.bosses):
+                self.overall[ax] = (v, None)             # and a diameter says the same
         # Features mirrored about a centre datum: one dimension across both, not two halves.
         pairs = [(p, q) for p in items for q in items if p.v > o > q.v and abs(p.v + q.v - 2 * o) < 6e-3]
         if style == "ordinate":
@@ -1397,6 +1521,8 @@ class Dims:
             items = [i for i in items if i is not p and i is not q]
             if p.what == "tangent":                      # already given by the diameter
                 continue
+            if any(q_.convex and q_.ax != ax and abs(2 * q_.r - (p.v - q.v)) < 6e-3 and abs(q_.c[others(q_.ax).index(ax)] - o) < 6e-3 for q_ in F.rounds):
+                continue                                 # two flanks that run into a round end: its radius says it
             want(p.v - q.v, p.what)
             if abs(p.v - F.box[ax + 3]) < 6e-3 and abs(q.v - F.box[ax]) < 6e-3:
                 self.overall[ax] = (v, None)
@@ -1606,6 +1732,12 @@ class PartSheet:
         R = self.plan.radius_at(r["lo"] - 1e-2) or self.plan.radius_at(r["hi"] + 1e-2) or max(abs(q) for q in body)
         V.near = ("front", (r["at"] * k, 0.0), True)
         by = defaultdict(set)
+        for f in [f for kind, f in r["items"] if kind == "slot" and f.dir == 0]:       # width of a keyway, across its mouth
+            i, sg = d.in_plane(v, f.ax)
+            j, sw = d.in_plane(v, 3 - f.ax)
+            side = (("left", "right"), ("bottom", "top"))[i][f.entry * sg > 0]
+            e = math.sqrt(max(R * R - f.w * f.w / 4, 0)) * f.entry * sg
+            V.dim(side, f.c[1] * sw - f.w / 2, f.c[1] * sw + f.w / 2, e, e, f.w, axis="slot")
         for kind, f in r["items"]:
             if kind == "flat":
                 by[f.ax].add((r3(f.off), f.off * f.n[f.ax] > 0))
