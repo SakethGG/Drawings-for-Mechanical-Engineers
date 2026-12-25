@@ -55,7 +55,7 @@ class PartPlan:
         if self.turned:
             bore = [h for h in F.holes if h.ax == 0 and math.hypot(*h.c) < 1e-2]
             off = [h for h in F.holes if not (h.ax == 0 and math.hypot(*h.c) < 1e-2)]
-            flats = [f for f in F.faces if f.kind == "plane" and f.ax in (1, 2) and not self.in_slot(f) and id(f) not in F.taken]
+            flats = [f for f in F.faces if f.kind == "plane" and f.ax in (1, 2) and not F.in_slot(f) and id(f) not in F.taken]
             axial = [h for h in off if h.ax == 0]
             self.views = ["front"]
             cut = self.opts.sections and "section" not in o
@@ -166,16 +166,6 @@ class PartPlan:
         self.removed = self.removed[:3]
         for i, r in enumerate(self.removed):
             r["at"], r["view"] = r3((r["lo"] + r["hi"]) / 2 + 0.07 * (r["hi"] - r["lo"])), f"{'right' if third else 'left'}#{i}"
-
-    def in_slot(self, f):
-        for s in self.F.slots:
-            if f.ax == s.ax and min(abs(f.off - s.lo), abs(f.off - s.hi)) > 1e-2:
-                continue
-            u, v = others(s.ax)
-            c = [(f.box[k] + f.box[k + 3]) / 2 for k in (u, v)]
-            if math.hypot(c[0] - s.c[0], c[1] - s.c[1]) < s.cc / 2 + s.w / 2 + 1e-3:
-                return True
-        return False
 
     def _pick_section(self, blind):
         """One full section through the plane that explains the most internal detail."""
@@ -571,7 +561,7 @@ class Dims:
                        and lo - 1e-2 < f.off < hi + 1e-2 for ax, hc, d, lo, hi in bores)
         sect = [F.size[(k + 1) % 3] * F.size[(k + 2) % 3] or 1 for k in range(3)]
         for f in F.faces:
-            if f.kind != "plane" or f.ax < 0 or id(f) in F.taken or (turned and f.ax != 0) or self.p.in_slot(f) or hole_floor(f):
+            if f.kind != "plane" or f.ax < 0 or id(f) in F.taken or (turned and f.ax != 0) or self.F.in_slot(f) or hole_floor(f):
                 continue
             self.loc(f.ax, f.off, None, f.box, "face", 10 + 45 * min(1.0, 8 * f.area / sect[f.ax]))
         for ax in range(3):
@@ -674,6 +664,12 @@ class Dims:
                 by[self.hole_view(q) or (twins and self.hole_view(twins[0][0])) or None].append(q)
             if twins:
                 by = {next((v for v in by if v), None): g}
+            for q in [q for q in by.get(None, []) if q.thru]:                    # in line with an equal one that is seen: one note for both
+                w = next((v for v, qs in by.items() if v and any(math.dist(q.c, p.c) < 0.02 for p in qs)), None)
+                if w:
+                    by[None].remove(q)
+                    by[w].append(q)
+            by = {v: q for v, q in by.items() if q}
             groups += [(q, twins, v) for v, q in by.items()]
         tabled = self._hole_tables(groups, central) if self.opts.hole_tables else set()
         free, placed = 12, set()                         # among hundreds of holes only the largest few are located
@@ -691,7 +687,8 @@ class Dims:
             bc = bolt_circle(g, self.F)
             covers = ([("Ø", r3(s[0])) for s in h.steps] or [("Ø", r3(h.d))]) + [("Ø", h.core)] * bool(h.core)
             if bc:
-                lines.append(f"EQ SP ON Ø{self.f(bc[1])} {'PCD' if self.opts.standard == 'ISO' else 'B.C.'}")
+                places = len({(round(q.c[0], 2), round(q.c[1], 2)) for q in g})
+                lines.append((f"{places} PLACES " if places < len(g) else "") + f"EQ SP ON Ø{self.f(bc[1])} {'PCD' if self.opts.standard == 'ISO' else 'B.C.'}")
                 covers.append(("Ø", bc[1]))
             if twins:
                 lines.append(f"{len(g)} EACH END")
@@ -1175,7 +1172,7 @@ class Dims:
         ev = self.view_along(0)                          # flats milled on the outside: from the axis, in the end view
         cut = {id(f) for r in self.p.removed for _, f in r["items"]}
         for f in F.faces:
-            if f.kind == "plane" and f.ax in (1, 2) and id(f) not in F.taken | cut and not self.p.in_slot(f):
+            if f.kind == "plane" and f.ax in (1, 2) and id(f) not in F.taken | cut and not self.F.in_slot(f):
                 if ev:
                     self.loc(f.ax, f.off, 0, f.box, "flat", 40)
                 else:

@@ -4,6 +4,7 @@ import math
 import pytest
 import solids as S
 
+from mechdraw.features import analyse
 from mechdraw.projection import FRAMES, LineString, cut_and_project
 from mechdraw.qa import check_sheet
 
@@ -25,6 +26,22 @@ def test_nothing_runs_across_a_cut_face(hub):
         pr, cut, _ = cut_and_project(S.hub(), axis, 0.0, FRAMES[name])
         assert cut is not None
         assert not [k for k in pr.visible if LineString(k.points()).intersection(cut.buffer(-0.7)).length > 0.1]
+
+
+# ---- holes
+def square(d):
+    return S.cut(S.box(80, 60, 10), S.cyl(d, 10, (40, 30, 0)), *(S.cyl(5, 10, (x, y, 0)) for x in (25, 55) for y in (15, 45)))
+
+
+@pytest.mark.parametrize("middle,circle", [(8, False), (30, True)])
+def test_a_square_of_holes_needs_a_real_centre_to_be_a_pitch_circle(middle, circle):
+    sheet, *_ = drawn(square(middle))
+    assert any("EQ SP" in w for w in S.words(sheet, "dim")) == circle
+
+
+def test_hole_positions_are_exact():
+    f = analyse(S.cut(S.box(50, 50, 5), S.cyl(6, 5, (12.3456, 7.0044, 0))))
+    assert math.dist(f.holes[0].c, (12.3456, 7.0044)) < 1e-4
 
 
 def test_a_cut_through_a_point_of_contact_is_still_hatched():

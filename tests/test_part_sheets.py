@@ -123,8 +123,9 @@ def test_the_place_of_a_part_in_space_does_not_matter(name):
     arm = lambda: S.fuse(S.cut(S.box(120, 16, 8), S.cyl(5, 8, (110, 8, 0))), S.cut(S.cyl(30, 14, (0, 8, 0)), S.cyl(12, 14, (0, 8, 0))))
     shape = arm() if name == "arm" else getattr(S, name)()
     sheets = [S.draw(S.moved(shape, by))[0] for by in ((0, 0, 0), (310, -270, 95))]
-    a, b = ([(p.s, round(p.x, 1), round(p.y, 1)) for p in s.prims if getattr(p, "role", "") in ("dim", "note", "datum")] for s in sheets)
-    assert sheets[0].scale == sheets[1].scale and sorted(a) == sorted(b)
+    a, b = (sorted((p.s, round(p.x), p.x, p.y) for p in s.prims if getattr(p, "role", "") in ("dim", "note", "datum")) for s in sheets)
+    assert sheets[0].scale == sheets[1].scale and [q[0] for q in a] == [q[0] for q in b]
+    assert all(math.dist(p[2:], q[2:]) < 0.05 for p, q in zip(a, b))
 
 
 def test_a_plate_with_hundreds_of_holes_stays_readable():

@@ -135,6 +135,18 @@ class Features:
     def planes(self, ax):
         return [f for f in self.faces if f.kind == "plane" and f.ax == ax]
 
+    def in_slot(self, f):
+        """Is this plane a wall or the floor of a slot?"""
+        for s in self.slots:
+            if f.ax == s.ax and min(abs(f.off - s.lo), abs(f.off - s.hi)) > 1e-2:
+                continue
+            u, v = others(s.ax)
+            c = [(f.box[k] + f.box[k + 3]) / 2 - q for k, q in ((u, s.c[0]), (v, s.c[1]))]
+            along, across = (c if s.dir == u else c[::-1]) if s.dir >= 0 else (math.hypot(*c), 0.0)
+            if abs(along) < s.cc / 2 + s.w / 2 + 1e-3 and abs(across) < s.w / 2 + 1e-3:
+                return True
+        return False
+
 
 def others(ax):
     return [i for i in range(3) if i != ax]
@@ -299,11 +311,12 @@ def _holes(shape, faces, cyls):
         turns = (0.3, 1.9, 3.4, 5.0)
         return sum(any(solid(k, d, 0.02) for k in (1.03, 1.07, 1.12, 1.18, 1.25)) for d in turns) >= 3 and \
             sum(any(solid(0.9, d, z / 16) for z in range(1, 33)) for d in turns) >= 3
-    stacks = defaultdict(list)
+    stacks, centre = defaultdict(list), {}
     used = set()
     for m, cov, run in cyls:
         if m.concave and (cov > 0.6 or m.sweep > 1.9 * math.pi):
             a, b = others(m.ax)
+            centre.setdefault((m.ax, round(m.loc[a], 2), round(m.loc[b], 2)), (round(m.loc[a], 4) + 0.0, round(m.loc[b], 4) + 0.0))
             stacks[(m.ax, round(m.loc[a], 2), round(m.loc[b], 2))].append(("cyl", 2 * m.r, 2 * m.r, m.lo, m.hi))
             used.update(id(f) for f in run)
     for f in faces:
@@ -340,7 +353,7 @@ def _holes(shape, faces, cyls):
                 continue
             lo, hi = min(e[3] for e in run), max(e[4] for e in run)
             eps = 1e-3 * max(1, hi - lo)
-            c = (u, v)
+            c = centre.get((ax, u, v), (u, v))           # the key is rounded, the size on the drawing must not be
             r_lo, r_hi = (max(e[1] for e in cy if abs(e[k] - v) < 1e-3) / 2 if any(abs(e[k] - v) < 1e-3 for e in cy) else 0
                           for k, v in ((3, lo), (4, hi)))
             open_lo = is_open(ax, c, r_lo, lo, -1, eps) if r_lo else not inside(at(ax, c, lo - eps))
@@ -741,15 +754,19 @@ def bolt_circle(hs, F=None):
     """(centre, diameter, first angle) when three or more equally spaced holes share a pitch circle.
 
     Four holes in a square also share a circle, but belong to linear dimensions. With F given, a square only
-    counts when something round sits at its centre."""
+    counts when something round of a fair size sits at its centre: a pilot bore, a hub or a round flange, not one more screw hole.
+    Holes in line with each other, as in two flanges, count as one place."""
     if len(hs) < 3 or len({h.ax for h in hs}) != 1:
         return None
-    n = len(hs)
-    cx, cy = sum(h.c[0] for h in hs) / n, sum(h.c[1] for h in hs) / n
-    rs = [math.hypot(h.c[0] - cx, h.c[1] - cy) for h in hs]
+    at = list({(round(h.c[0], 2), round(h.c[1], 2)): h.c for h in hs}.values())
+    n = len(at)
+    if n < 3 or len(hs) % n:
+        return None
+    cx, cy = sum(c[0] for c in at) / n, sum(c[1] for c in at) / n
+    rs = [math.hypot(c[0] - cx, c[1] - cy) for c in at]
     if min(rs) < 1e-3 or max(rs) - min(rs) > 2e-2:
         return None
-    ang = sorted(math.degrees(math.atan2(h.c[1] - cy, h.c[0] - cx)) % 360 for h in hs)
+    ang = sorted(math.degrees(math.atan2(c[1] - cy, c[0] - cx)) % 360 for c in at)
     gaps = [(ang[(i + 1) % n] - ang[i]) % 360 for i in range(n)]
     eq = max(gaps) - min(gaps) < 0.1
     if not eq:
@@ -757,8 +774,9 @@ def bolt_circle(hs, F=None):
     if F and n == 4:
         ax = hs[0].ax
         a, b = others(ax)
-        mids = [h.c for h in F.holes if h.ax == ax] + [q.c for q in F.cyclic if q.ax == ax] + [(m.loc[a], m.loc[b]) for m in F.bosses if m.ax == ax]
-        if not any(math.hypot(c[0] - cx, c[1] - cy) < 2e-2 for c in mids):
+        mids = [(h.c, max([h.d] + [s[0] for s in h.steps])) for h in F.holes if h.ax == ax] + [(q.c, q.tip) for q in F.cyclic if q.ax == ax] + \
+               [((m.loc[a], m.loc[b]), 2 * m.r) for m in F.bosses if m.ax == ax]
+        if not any(math.hypot(c[0] - cx, c[1] - cy) < 2e-2 and d > 0.7 * rs[0] for c, d in mids):
             return None
     return (r3(cx), r3(cy)), r3(2 * rs[0]), ang[0]
 

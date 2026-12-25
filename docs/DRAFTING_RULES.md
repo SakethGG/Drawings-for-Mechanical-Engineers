@@ -88,7 +88,7 @@ drawings of such parts do [J]. The checker reports it as `limited-dimension` and
 | `THRU` only when the bore leaves the material | `2X Ø23 ↧1.7` / `1 EACH END` | A hole in the wall of a hollow part is `THRU`. A lip in front of a closed recess is not: it gets its depth |
 | Ring grooves in a face | `GROOVE Ø1.302 TO Ø1.504 ↧.052` | Inside and outside diameter, then the depth [T] |
 | Recesses inside a bore | `Ø24 X 14 LONG` at the wall in the section, with its distance from the datum | Without a section the note says `INSIDE Ø24 X 14 LONG` |
-| Holes on a circle | `6X Ø6.6 THRU` / `EQ SP ON Ø79 PCD` | Only when something round is concentric with it. Four holes in a square get linear dimensions |
+| Holes on a circle | `6X Ø6.6 THRU` / `EQ SP ON Ø79 PCD` | Four holes in a square get linear dimensions, unless a bore, hub or round flange of a fair size is concentric with them [L]. Holes in line with each other, as in two flanges, read `6X Ø12 THRU` / `3 PLACES EQ SP ON Ø89 PCD` |
 | Holes on both sides | `6 EACH END`, `BOTH ENDS`, `NEAR SIDE`, `FAR SIDE` | Different counterbores at the two ends are told apart. A blind pattern that exists only on the far side gets its own view |
 | Threads | `12X M6 X 1 ↧14` | Only when a screw of the assembly sits in the hole, and always with a note to confirm it |
 | Many holes | Hole table with tags A1, A2, B1 … and X, Y from a marked origin [T] | From 9 holes and 11 different coordinates. When the table would fill the sheet (about 100 rows on A3), sizes and counts are given, only the largest holes are located, and the sheet refers to the CAD model |
