@@ -11,7 +11,9 @@ from fontTools.ttLib import TTFont
 
 FONT_PATH = Path(__file__).parent / "fonts" / "ShareTech-Regular.ttf"
 FONT = "ShareTech"
-SYMBOLS = "⌴⌵↧□"             # counterbore, countersink, depth, square: drawn as vectors
+# Drawn as vectors, with their width in text heights: counterbore, countersink, depth, square; the signs of geometric tolerances
+# (ISO 1101); a surface that has to be machined (ISO 21920); the upright line of a tolerance frame.
+SYMBOLS = {**dict.fromkeys("⌴⌵↧□⌖◎⟂∥⏥⌭○↗√", 1.25), "⌰": 1.7, "│": 0.7}
 
 
 @lru_cache(1)
@@ -29,7 +31,7 @@ def cap_ratio():
 
 def text_width(s, h):
     w = _metrics()[0]
-    return sum(1.25 if ch in SYMBOLS else w.get(ord(ch), 0.75) for ch in s) * h
+    return sum(SYMBOLS.get(ch) or w.get(ord(ch), 0.75) for ch in s) * h
 
 
 def supported(ch):
@@ -146,16 +148,60 @@ def bounds(prims):
     return (min(xs), min(ys), max(xs), max(ys)) if xs else (0, 0, 0, 0)
 
 
+def _strokes(ch, x, h):
+    """Lines of one symbol that starts at x, for text of height h."""
+    m, w = 0.12 * h, SYMBOLS[ch] * h
+    a, b = x + m, x + w - m
+    mid, cy = (a + b) / 2, .5 * h
+    ring = lambda r, cx=mid: [(cx + r * h * math.cos(math.radians(t)), cy + r * h * math.sin(math.radians(t))) for t in range(0, 361, 20)]
+
+    def pointer(p, q):                                   # a line with an open arrowhead at q
+        t = math.atan2(q[1] - p[1], q[0] - p[0])
+        left, right = ((q[0] - .32 * h * math.cos(t + k), q[1] - .32 * h * math.sin(t + k)) for k in (.45, -.45))
+        return [[p, q], [left, q, right]]
+    if ch == "⌴":
+        return [[(a, .8 * h), (a, .15 * h), (b, .15 * h), (b, .8 * h)]]
+    if ch == "⌵":
+        return [[(a, .85 * h), (mid, .1 * h), (b, .85 * h)]]
+    if ch == "□":
+        return [[(a, .1 * h), (b, .1 * h), (b, .9 * h), (a, .9 * h), (a, .1 * h)]]
+    if ch == "↧":
+        return [[(a, .95 * h), (b, .95 * h)], [(mid, .95 * h), (mid, .05 * h)], [(mid - .25 * h, .4 * h), (mid, .05 * h), (mid + .25 * h, .4 * h)]]
+    if ch == "⌖":
+        return [ring(.27), [(mid - .48 * h, cy), (mid + .48 * h, cy)], [(mid, cy - .48 * h), (mid, cy + .48 * h)]]
+    if ch == "◎":
+        return [ring(.44), ring(.22)]
+    if ch == "○":
+        return [ring(.42)]
+    if ch == "⟂":
+        return [[(a, .08 * h), (b, .08 * h)], [(mid, .08 * h), (mid, .95 * h)]]
+    if ch == "∥":
+        return [[(mid - .38 * h, .05 * h), (mid - .02 * h, .95 * h)], [(mid + .02 * h, .05 * h), (mid + .38 * h, .95 * h)]]
+    if ch == "⏥":
+        return [[(a, .2 * h), (b - .3 * h, .2 * h), (b, .8 * h), (a + .3 * h, .8 * h), (a, .2 * h)]]
+    if ch == "⌭":
+        return [ring(.24), [(mid - .46 * h, .08 * h), (mid - .1 * h, .95 * h)], [(mid + .1 * h, .05 * h), (mid + .46 * h, .92 * h)]]
+    if ch == "↗":
+        return pointer((a + .1 * h, .05 * h), (b - .1 * h, .95 * h))
+    if ch == "⌰":
+        p, q = (a, .08 * h), (a + .75 * h, .08 * h)
+        return [[p, q]] + pointer(p, (p[0] + .6 * h, .95 * h)) + pointer(q, (q[0] + .6 * h, .95 * h))
+    if ch == "√":                                        # the long leg reaches above the text that follows
+        k = lambda y: x + (.46 + .62 * y / 1.2) * h
+        return [[(x + .14 * h, .55 * h), (x + .46 * h, 0), (k(1.2), 1.2 * h)], [(x + .14 * h, .55 * h), (k(.55), .55 * h)]]
+    raise ValueError(ch)
+
+
 def split_symbols(t: Text):
-    """Break a Text into plain runs and vector symbols, already positioned and rotated."""
+    """Break a Text into plain runs and vector symbols, already positioned and rotated. Upright lines get their frame."""
     if not any(c in SYMBOLS for c in t.s):
         return [t]
     w = text_width(t.s, t.h)
     x = {"start": 0, "middle": -w / 2, "end": -w}[t.anchor]
     c, s = math.cos(math.radians(t.rot)), math.sin(math.radians(t.rot))
     put = lambda a, b: (t.x + a * c - b * s, t.y + a * s + b * c)
-    out, run, rx = [], "", x
-    for ch in t.s + "\0":
+    out, run, rx, bars = [], "", x, []
+    for i, ch in enumerate(t.s + "\0"):
         if ch in SYMBOLS or ch == "\0":
             if run:
                 px, py = put(rx, 0)
@@ -164,21 +210,20 @@ def split_symbols(t: Text):
                 run = ""
             if ch == "\0":
                 break
-            h, m = t.h, 0.12 * t.h
-            a, b = x + m, x + 1.25 * h - m
-            mid = (a + b) / 2
-            strokes = {"⌴": [[(a, .8 * h), (a, .15 * h), (b, .15 * h), (b, .8 * h)]],
-                       "⌵": [[(a, .85 * h), (mid, .1 * h), (b, .85 * h)]],
-                       "□": [[(a, .1 * h), (b, .1 * h), (b, .9 * h), (a, .9 * h), (a, .1 * h)]],
-                       "↧": [[(a, .95 * h), (b, .95 * h)], [(mid, .95 * h), (mid, .05 * h)],
-                             [(mid - .25 * h, .4 * h), (mid, .05 * h), (mid + .25 * h, .4 * h)]]}[ch]
-            out += [Poly([put(*q) for q in st], "TEXT") for st in strokes]
-            x += 1.25 * h
+            if ch == "│":                                # the outer ones stand flush with the text above and below
+                bars.append(x + (.05 if i == 0 else .65 if i == len(t.s) - 1 else .35) * t.h)
+            else:
+                out += [Poly([put(*q) for q in st], "TEXT") for st in _strokes(ch, x, t.h)]
+            x += SYMBOLS[ch] * t.h
             rx = x
         else:
             if not run:
                 rx = x
             run += ch
+    if len(bars) > 1:                                    # a box around a number is lower than a tolerance frame, so that the two never touch
+        lo, hi = ((-.25, 1.25) if t.s[1:2] in SYMBOLS else (-.12, 1.12))
+        out += [Poly([put(bars[0], y * t.h), put(bars[-1], y * t.h)], "TEXT") for y in (lo, hi)]
+        out += [Poly([put(b, lo * t.h), put(b, hi * t.h)], "TEXT") for b in bars]
     return out
 
 
