@@ -1,28 +1,18 @@
 # Roadmap
 
-## Next: tolerances
+## Tolerances
 
-They were left out on purpose, so that views, datums and dimensions could be made right first. The code is prepared: every
-dimension is a record with axis, value, kind and view, every feature knows its type, and every sheet has datums.
+Done: general tolerances, fits, limits for single sizes, roughness, position, form, orientation and run-out. An AI model or an agent suggests them, a
+person accepts them, and the checker compares the sheet with what was accepted. See [`AI_REVIEW.md`](AI_REVIEW.md).
 
-Suggested order:
+Next, in this order:
 
-1. **General tolerances.** A field for the title block (`ISO 2768-mK`, `ISO 22081`, or an ASME decimal block). One option, one line.
-   This alone makes simple parts ready to quote.
-2. **Fits.** Shafts and bores that touch a bearing, bush or another part. `mates.find_fits` already finds these contacts, with
-   the partner and the clearance in the model, and uses them to choose datums. Suggest a class such as `H7` or `k6` from a table, mark it as
-   a suggestion, and let the person confirm it in the web form.
-3. **Roughness per surface**, together with the fits.
-4. **Position of hole patterns** that bolt two parts together: calculate the free clearance from screw and hole, and split it
-   between the two parts.
-5. **Form and run-out** on turned parts with a bearing seat, against datum A.
-6. **Stack-up check** along each axis of the assembly.
+1. **Stack-up** along each axis of the assembly, worst case and statistical. The contacts from `mates.find_seats` give the chain.
+2. **Thread classes** (`M6-6H`), with the same approval.
+3. **Tolerances in hole tables**, and position tolerances with maximum material condition.
+4. **Split the room between screw and hole** over both parts when they are bolted together. Today the page only says how much room there is.
 
-Rules that must hold: a tolerance is never invented silently, every suggested one is listed for approval, and
-`qa.py` gets a check for each step (questions 24 to 31 in [`REVIEW_CHECKLIST.md`](REVIEW_CHECKLIST.md)).
-
-Where it goes: `Dims` in `part_sheet.py` creates the texts, `view.dim` and `view.callout` draw them. A dimension needs new
-fields for upper and lower limits. Feature control frames need a new primitive next to `_datum_symbol` in `view.py`.
+A rule that must hold: a tolerance is never printed silently. Every suggested one is listed for approval, and `qa.py` gets a check for each step.
 
 ## Other ideas
 

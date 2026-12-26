@@ -121,8 +121,8 @@ passed all checks. The comparison still found six mistakes of a kind that no che
 The pitch circle of the valve housing is not on the print. It was measured from the picture, so only the way of dimensioning
 was compared there.
 
-What the human added and the generator leaves out: tolerances, fits for the bearings, roughness, and material. The first
-three are the next stage ([`ROADMAP.md`](ROADMAP.md)). Material is asked for, because it is not in the STEP file.
+What the human added and the generator does not decide: tolerances, fits for the bearings, roughness, and material. The first
+three can be suggested by an AI review and are printed when a person accepts them ([`AI_REVIEW.md`](AI_REVIEW.md)). Material is asked for, because it is not in the STEP file.
 
 A complete robot from the same source (56 different parts, 345 in total) is the stress test: every made part gets a sheet
 without errors, and the exploded views open the hips and the body down to the last screw.

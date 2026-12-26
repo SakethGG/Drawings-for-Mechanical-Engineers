@@ -32,6 +32,10 @@ the same `.venv` and open the web page. If `.venv` is there already, use it. No 
 | `python -m mechdraw draw … --only P003` | Redraw one detail sheet while you tune its plan. Use a separate `-o` folder: it holds only that sheet |
 | `python -m mechdraw check OUT` | Print the check report again |
 | `python -m mechdraw look OUT 4 --zone B2-D5` | Save a zoomed picture of part of a sheet, so that you can read it |
+| `python -m mechdraw brief OUT [P003]` | What you need to know to choose views and tolerances: parts, features with their ids, neighbours, choices |
+| `python -m mechdraw suggest OUT FILE` | File your suggestions. They are checked and wait for the person. Nothing is printed by this |
+| `python -m mechdraw approve OUT T1 T4=k5 -c options.json` | Write what **the person** has accepted into the options. Without ids: show the list |
+| `python -m mechdraw review FILE.step -o OUT` | The same review by a model with an API key. See [`docs/AI_REVIEW.md`](docs/AI_REVIEW.md) |
 | `python -m mechdraw serve` | Web interface on http://127.0.0.1:8000 |
 
 Exit codes of `draw`: `0` clean, `1` drawn but with errors to fix, `2` could not be drawn (the reason is on the last line).
@@ -42,8 +46,9 @@ Exit codes of `draw`: `0` clean, `1` drawn but with errors to fix, `2` could not
    DXF or PDF by hand. If a value is wrong, the plan or the code is wrong.
 2. **No invented facts.** Material, finish, thread class, tolerance and treatment come from the person or from the
    CAD file. If you do not know, leave the field empty and tell the person. The checker lists what is missing.
-3. **Tolerances are out of scope for now.** The title block says `TOLERANCES: NOT YET ASSIGNED`. Do not remove that
-   line and do not add plus/minus values, fits or feature control frames. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
+3. **A tolerance is printed only after the person has accepted it.** Suggest fits, limits, frames and roughness with a reason (`suggest`), and let the
+   person decide. Never accept a suggestion for them, and never write `tolerances` or `general_tolerance` into the options on your own. Until then
+   the title block says `TOLERANCES: NOT YET ASSIGNED`. See [`docs/AI_REVIEW.md`](docs/AI_REVIEW.md).
 4. **Every sheet is looked at before it is delivered**, at a zoom where the numbers can be read. The checker finds
    collisions and gaps. It cannot tell you that a view is unhelpful.
 5. **Errors are fixed, not explained away.** Warnings are either fixed or passed on to the person in plain words.

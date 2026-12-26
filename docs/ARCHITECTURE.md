@@ -55,9 +55,15 @@ and the tests all call it.
 | `backends.py` | Output formats |
 | `qa.py` | All automatic checks. Rule names are the ones in [`DRAFTING_RULES.md`](DRAFTING_RULES.md) |
 | `review.py` | `look`: picture of a sheet or a zone of it |
+| `limits.py` | Tables of ISO 286, ISO 2768 and ISO 492 |
+| `tolerances.py` | Accepted tolerances: names of features, texts, and `Tolerances`, which hands each one to the text that carries the size |
+| `approval.py` | From suggestion to option: `brief`, `suggest`, `decide`, `apply`. The list lives in `review.json` next to the drawings |
+| `ai/providers.py` | One question to any AI model, with a schema for the answer. Claude through Anthropic's package, all others through OpenAI's |
+| `ai/agents.py` | The four agents of a review and the order in which they work |
 | `jobs.py` | `run_many`: runs kernel calls in child processes with a time limit. `Workers`: processes that draw whole sheets |
 | `web/app.py`, `web/worker.py` | FastAPI server and the process that reads an upload |
-| `web/static/` | The page. Plain JavaScript modules, three.js for the 3D view, no build step |
+| `web/keys.py` | API keys of the person who runs the server |
+| `web/static/` | The page. Plain JavaScript modules, three.js for the 3D view, no build step. `review.js` is the AI review |
 
 ## Things worth knowing
 
@@ -89,10 +95,19 @@ and the tests all call it.
 - **Speed and memory.** A robot with 56 different parts and 345 in total takes about three minutes on four cores. With helper
   processes it needs about 3 GB of memory, a small assembly about 1.5 GB.
 
+- **A model only fills in forms.** It gets pictures and JSON and returns JSON that matches a schema. It calls no tools and runs no commands. What it says goes
+  through `approval.check` like the file of any other agent, so a new kind of tolerance needs no change in `ai/`.
+- **Names of features are positions.** `hole:z:62` holds in the drawing frame of one plan. When `front` or `up` changes, the frame turns and the
+  names with it: entries that find nothing are errors on the sheet, and the page marks them.
+
 ## How to add something
 
 **A new feature type** (for example T-slots): recognise it in `features.analyse`, add its faces to `F.taken` so that they are
 not dimensioned twice, dimension it in a new `Dims._tslots`, and add a test with a small solid that has one.
+
+**A new geometric tolerance**: one line in `tolerances.GEOMETRIC` and its sign in `canvas._strokes`. The lists for the models follow.
+
+**Another AI service**: if it understands the format of OpenAI, one line in `providers.PROVIDERS`. Otherwise a subclass of `Client` with `_send` and `models`.
 
 **A new check**: add it in `qa.check_sheet`, give it a rule name, write the rule into `DRAFTING_RULES.md`, and add a test that
 breaks it on purpose.
