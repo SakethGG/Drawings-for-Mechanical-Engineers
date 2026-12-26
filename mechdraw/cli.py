@@ -1,4 +1,4 @@
-"""Command line: inspect, draw, check, look, serve."""
+"""Command line: inspect, draw, check, look, brief, suggest, approve, serve."""
 from __future__ import annotations
 
 import argparse
@@ -24,6 +24,57 @@ def _browse(host, port):
     webbrowser.open(url)
 
 
+def _brief(a):
+    from . import approval
+    d = approval.brief(a.out, a.part)
+    if a.part:
+        d["choices"] = approval.choices(approval.manifest(a.out))
+    print(json.dumps(d, indent=1, ensure_ascii=False))
+    return 0
+
+
+def _suggest(a):
+    from . import approval
+    raw = sys.stdin.read() if a.file == "-" else open(a.file, encoding="utf-8").read()
+    review, bad = approval.suggest(a.out, json.loads(raw), a.by)
+    print(approval.table(review))
+    if bad:
+        print("\nLeft out, because it does not fit the part:\n  " + "\n  ".join(bad))
+    print("\nNothing of this is on a drawing yet. The person decides, on the web page or with: python -m mechdraw approve OUT ID ...")
+    return 1 if bad else 0
+
+
+def _options(a):
+    """The options file of a set, and what it says. Without one: the options that the set was drawn with."""
+    from pathlib import Path
+    from . import approval
+    f = Path(a.config) if a.config else Path(a.out) / "options.json"
+    return f, json.loads(f.read_text(encoding="utf-8")) if f.is_file() else approval.manifest(a.out)["options"]
+
+
+def _approve(a):
+    from . import approval
+    review = approval.load(a.out)
+    if not (a.accept or a.reject or a.answer):
+        print(approval.table(review))
+        return 0
+    f, options = _options(a)
+    say = {}
+    for q in a.accept:
+        i, _, value = q.partition("=")
+        say |= {t["id"]: dict(state="accepted") for t in review["items"] if t["state"] == "proposed" and not t.get("stale")} if i == "all" else \
+            {i: dict(state="accepted", **({"value": value} if value else {}))}
+    say |= {i: dict(state="rejected") for i in a.reject}
+    for q in a.answer:
+        i, _, text = q.partition("=")
+        say[i] = dict(answer=text)
+    review = approval.decide(a.out, say)
+    f.write_text(json.dumps(approval.apply(review, options), indent=2, ensure_ascii=False), encoding="utf-8")
+    print(approval.table(review))
+    print(f"\nWritten to {f}. Draw again to print it: python -m mechdraw draw FILE.step -o OUT -c {f}")
+    return 0
+
+
 def main(argv=None):
     for s in (sys.stdout, sys.stderr):              # Windows uses an old code page for pipes and files, without \u2300 or \u21a7
         if hasattr(s, "reconfigure"):
@@ -46,6 +97,19 @@ def main(argv=None):
     p.add_argument("sheet", help="page number, drawing number or part id")
     p.add_argument("--zone", default="", help="zoom to a zone of the border grid: C4 or B2-D5")
     p.add_argument("--to", default="", help="PNG file to write (default: OUT/look/)")
+    p = sub.add_parser("brief", help="print what an AI model needs to know to choose views and tolerances: JSON about a finished set, or about one part")
+    p.add_argument("out")
+    p.add_argument("part", nargs="?", default="", help="part id, drawing number or page")
+    p = sub.add_parser("suggest", help="file suggested views, tolerances and questions for approval (see docs/AI_REVIEW.md). Prints nothing on a sheet")
+    p.add_argument("out")
+    p.add_argument("file", help="JSON file, or - for standard input")
+    p.add_argument("--by", default="", help="who suggests it")
+    p = sub.add_parser("approve", help="show the suggestions, or write the ones that the person accepts into the options file")
+    p.add_argument("out")
+    p.add_argument("accept", nargs="*", metavar="ID", help="T1 T4=k5 V2, or all. Only what the person has said yes to")
+    p.add_argument("--reject", nargs="+", default=[], metavar="ID")
+    p.add_argument("--answer", action="append", default=[], metavar="ID=TEXT", help="answer a question, e.g. --answer Q3=\"STEEL C45\"")
+    p.add_argument("-c", "--config", help="options file to change (default: OUT/options.json)")
     p = sub.add_parser("serve", help="start the web interface")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
@@ -69,6 +133,12 @@ def main(argv=None):
         try:
             print(look(a.out, a.sheet, a.zone, a.to))
             return 0
+        except (ValueError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    if a.cmd in ("brief", "suggest", "approve"):
+        try:
+            return {"brief": _brief, "suggest": _suggest, "approve": _approve}[a.cmd](a)
         except (ValueError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2

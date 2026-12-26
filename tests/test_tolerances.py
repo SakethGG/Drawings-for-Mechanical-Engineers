@@ -6,6 +6,7 @@ import pytest
 import shapely
 import solids as S
 
+from mechdraw.approval import effect
 from mechdraw.canvas import Text
 from mechdraw.limits import bearing, general, iso_limits
 from mechdraw.qa import check_sheet
@@ -119,6 +120,11 @@ def test_a_size_from_an_edge_that_is_no_datum_of_the_position_keeps_its_toleranc
     across = {ax: [d["text"] for d in sheet.dims if d.get("span") and d["axis"] == ax and 0.0 in d["span"] and d["value"] in (12, 48, 88)] for ax in "xy"}
     assert across["y"] and all("│" in t for t in across["y"]) and across["x"] and not any("│" in t for t in across["x"]), across       # C is the edge at x = 0
     assert [f["rule"] for f in bad] == ["position-datum"] and bad[0]["level"] == "warning"
+    plan = sheet.meta["plan"]
+    f = next(f for f in sheet.meta["features"] if f.get("id") == hole["feature"])
+    assert effect(hole, f, {}, plan).endswith("along x, so the distance from an edge stays under the general tolerance there. Datum C would hold it.")
+    assert effect(hole | dict(datums=["A", "B", "C"]), f, {}, plan) == ""
+    assert "along y" in effect(hole | dict(datums=["B"]), f, {}, dict(datums={}, round_datums={"B": dict(diameter=9, axis="y")}))         # the axis of a bore holds two ways
 
 
 def test_a_shoulder_inside_a_bore_can_carry_a_tolerance():
