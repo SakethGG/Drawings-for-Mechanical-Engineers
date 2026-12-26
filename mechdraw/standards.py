@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict
 
+from .limits import GENERAL_NAMES
+from .tolerances import check_entry
+
 # name: (width, height) landscape, mm
 SHEETS = {
     "A4": (297, 210), "A3": (420, 297), "A2": (594, 420), "A1": (841, 594), "A0": (1189, 841),
@@ -57,7 +60,7 @@ LAYERS = {
 }
 
 
-PART_KEYS = ("name", "material", "finish", "kind", "plan")
+PART_KEYS = ("name", "material", "finish", "kind", "plan", "tolerances")
 PLAN_KEYS = ("front", "up", "views", "section", "origin", "datums", "scale", "details", "notes", "dims", "skip_dims", "auxiliary")   # docs/PLAN_OVERRIDES.md
 TYPES = {str: "text", bool: "true or false", int: "a whole number", list: "a list", dict: "an object"}
 
@@ -83,6 +86,7 @@ class Options:
     scale: str = "auto"               # auto | "1:2"
     up_axis: str = "auto"             # auto | y | z: which model axis points up on the sheet
     surface_finish: str = ""          # general roughness, e.g. "Ra 3.2"
+    general_tolerance: str = ""       # for sizes without one of their own: f | m | c | v (classes of ISO 2768), or the text of a house rule
     revision_block: bool = True
     hole_tables: bool = True          # tabulate holes when a face carries many
     company: str = ""
@@ -96,7 +100,7 @@ class Options:
     default_finish: str = ""
     coating: str = ""                 # "" | before | after: sizes hold before or after coating (a note on parts with a finish)
     notes: list = field(default_factory=list)
-    parts: dict = field(default_factory=dict)   # part id -> {material, finish, kind, name, plan}
+    parts: dict = field(default_factory=dict)   # part id -> {material, finish, kind, name, plan, tolerances}
     formats: list = field(default_factory=lambda: ["pdf", "dxf", "svg"])
 
     @classmethod
@@ -117,6 +121,11 @@ class Options:
         o.validate()
         return o
 
+    def general_text(self):
+        """"ISO 2768-m", the text of the person, or nothing."""
+        t = self.general_tolerance.strip()
+        return f"ISO 2768-{t}" if t in GENERAL_NAMES else t.upper()
+
     def validate(self):
         def need(ok, msg):
             if not ok:
@@ -131,6 +140,7 @@ class Options:
         need(self.coating in ("", "before", "after"), "coating must be before, after or empty")
         need(0 <= self.decimals <= 4, "decimals must be 0 to 4")
         need(self.scale == "auto" or parse_scale(self.scale), "scale must be auto or a ratio such as 1:2")
+        need(len(self.general_tolerance) <= 40, "general_tolerance must be f, m, c, v or a text of at most 40 characters")
         need(all(isinstance(t, str) for t in self.notes + self.formats), "notes and formats must be lists of text")
         need(set(self.formats) <= {"pdf", "dxf", "svg", "png"}, "formats may hold pdf, dxf, svg and png")
         for pid, p in self.parts.items():
@@ -151,6 +161,12 @@ class Options:
                 isinstance(q, str) or isinstance(q, dict) and set(q) == {"text", "view", "at"} and num(q["at"]) and len(q["at"]) == 2
                 for q in plan.get("notes") or []),
                 f'parts.{pid}.plan.notes: each note is text, or {{"text": "KEEP FREE OF SCRATCHES", "view": "front", "at": [10, 5]}}')
+            need(isinstance(p.get("tolerances") or [], list), f"parts.{pid}.tolerances must be a list")
+            for q in p.get("tolerances") or []:
+                try:
+                    check_entry(q)
+                except ValueError as e:
+                    raise ValueError(f"parts.{pid}.tolerances: {e}") from None
 
     def to_dict(self):
         return asdict(self)

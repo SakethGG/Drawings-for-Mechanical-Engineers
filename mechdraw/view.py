@@ -9,7 +9,9 @@ import math
 from types import SimpleNamespace
 
 import numpy as np
+import shapely
 from numba import njit
+from shapely.affinity import scale
 
 from .frame import FLAG, flag_symbol
 from .canvas import Arc, Image, Line, Poly, Text, bounds, chain, specks, text_width
@@ -126,6 +128,7 @@ class View:
                  hatch=None, black_below=0.9, image=None):
         self.name, self.proj, self.s, self.opts, self.h, self.label = name, proj, scale, opts, h, label
         self.prims, self.lines, self.texts, self.dims_out, self.leaders, self.balloons = [], [], [], [], [], []
+        self.tol, self.signs = None, {}                  # approved tolerances of the part, and which way its axes run in this view
         self.linear = {k: [] for k in ("bottom", "top", "left", "right")}
         self.ords = {k: [] for k in self.linear}
         self.reserve = {k: 0.0 for k in self.linear}
@@ -173,9 +176,8 @@ class View:
                 self.prims.append(Poly([(x * s, y * s) for x, y in c.pts], layer))
 
     def _hatch(self, key, pg, style, black_below):
-        from shapely.affinity import scale as sc
         ang, sp = style
-        g = tidy(sc(pg, self.s, self.s, origin=(0, 0)))
+        g = tidy(scale(pg, self.s, self.s, origin=(0, 0)))
         for part in getattr(g, "geoms", [g]):
             if part.is_empty:
                 continue
@@ -364,15 +366,25 @@ class View:
         """Linear dimension. a, b: model coordinates along the side. ea, eb: where extension lines start.
         origin: 0 when neither end is a baseline, -1 when a is the baseline, +1 when b is.
         each: number of equal steps that the distance is made of."""
-        t = f"{prefix}{fmt(value, self.opts)}{suffix}"
+        span = tuple(sorted((a * self.signs[axis], b * self.signs[axis]))) if axis in self.signs else None
+        own = self.tol.length("xyz".index(axis), *span) if span and each == 1 and not ref else ""
+        t = f"{prefix}{fmt(value, self.opts)}{suffix}{own}"
         if each > 1:
             t = f"{each}X {fmt(value / each, self.opts)} (={t})"
+        if span and not (own or ref or prefix) and self.tol.is_exact("xyz".index(axis), span):
+            t = f"│{t}│"
         s = self.s
         self.linear[side].append(dict(a=a * s, b=b * s, ea=ea * s, eb=eb * s, t=f"({t})" if ref else t, datum=datum,
-                                      value=value, axis=axis, origin=origin, pre=prefix))
+                                      value=value, axis=axis, origin=origin, pre=prefix, span=span if each == 1 and not ref else None))
 
     def ordinate(self, side, at, start, value, axis=""):
-        self.ords[side].append(dict(p=at * self.s, e=start * self.s, t=fmt(abs(value), self.opts), value=abs(value), axis=axis))
+        span, t = None, fmt(abs(value), self.opts)
+        if axis in self.signs and value:
+            v = at * self.signs[axis]
+            span = tuple(sorted((v - value, v)))
+            own = self.tol.length("xyz".index(axis), *span)
+            t = t + own if own or not self.tol.is_exact("xyz".index(axis), span) else f"│{t}│"
+        self.ords[side].append(dict(p=at * self.s, e=start * self.s, t=t, value=abs(value), axis=axis, span=span))
 
     def _record(self, axis, value, text, kind):
         self.dims_out.append(dict(axis=axis, value=round(value, 3), text=text, view=self.name, kind=kind))
@@ -423,6 +435,7 @@ class View:
                 else:
                     self.add_text(k3 + out * 0.8, q - h / 2, d["t"], "end" if out < 0 else "start")
                 self._record(d["axis"], d["value"], d["t"], "ordinate")
+                self.dims_out[-1]["span"] = d["span"]
             off += 10 + w
 
         reqs = sorted(self.linear[side], key=lambda d: abs(d["b"] - d["a"]))
@@ -492,7 +505,7 @@ class View:
                     lo_, hi_ = put(-1, 0), put(1, 0)
                     self.datum_req.insert(0, (d["datum"], [(put(a, y), lo_), (put(b, y), hi_)], None, tail))
                 self._record(d["axis"], d["value"], d["t"], "linear")
-                self.dims_out[-1]["at"] = (round(a, 1), round(b, 1))
+                self.dims_out[-1] |= dict(at=(round(a, 1), round(b, 1)), span=d["span"])
             off += first + (len(lanes) - 1) * step + 2
             self.lanes_used[side] = len(lanes)
         self.reach[side] = off
@@ -808,6 +821,8 @@ class View:
                                 cost += 25
                             meets = drawn is None or drawn[round(math.degrees(math.atan2(gy - py, gx - px))) % 360]
                             (cands if meets else spare).append((cost, gx, gy, sh, box, px, py, r, d))
+            if self.proj.hatches and any(len(t) > 2 for t in c["t"]):
+                cands, spare = self._through_air(cands), self._through_air(spare)
             for part in (cands, spare):                  # the arrow has to meet a line that is drawn, if there is any room for that
                 part.sort(key=lambda t: t[0])
             best = self._best_leader(cands, geo) or spare and self._best_leader(spare, geo) or None
@@ -842,6 +857,14 @@ class View:
             self.leaders.append((tip, g, c["kind"]))
             for ax, v in c["covers"]:
                 self._record(ax, v, " ".join(c["lines"]), "callout")
+
+    def _through_air(self, cands):
+        """A leader to a surface inside a section comes through the opening, not through the material, when there is room for it."""
+        if not cands:
+            return cands
+        cut = shapely.union_all([scale(pg, self.s, self.s, origin=(0, 0)) for _, pg in self.proj.hatches])
+        inside = shapely.length(shapely.intersection(shapely.linestrings([[(c[5], c[6]), (c[1], c[2])] for c in cands]), cut))
+        return [(c[0] + (25 if n > 1 else 0), *c[1:]) for c, n in zip(cands, inside)]
 
     def _best_leader(self, cands, geo):
         """Cheapest candidate that touches no text and no dimension line. Returns (cost, tip, elbow, shoulder, box, r)."""

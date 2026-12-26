@@ -106,8 +106,11 @@ def title_block(sh: Sheet, opts, info):
     L(56, 0, 56, 44), L(106, 0, 106, 44)
     unit = "MILLIMETRES" if opts.units == "mm" and opts.standard == "ISO" else "MILLIMETERS" if opts.units == "mm" else "INCHES"
     std = "ISO 128 / ISO 129-1" if opts.standard == "ISO" else "ASME Y14.5 / Y14.3"
+    # What has been approved is said here. Without a general tolerance the sheet says that it is still missing.
+    tol = f"TOLERANCES: {opts.general_text()}" if opts.general_text() else \
+        "GENERAL TOLERANCES: NOT YET ASSIGNED" if info.get("toleranced") else "TOLERANCES: NOT YET ASSIGNED"
     for i, t in enumerate(("UNLESS OTHERWISE SPECIFIED:", f"DIMENSIONS ARE IN {unit}", f"DRAWING PRACTICE: {std}",
-                           "TOLERANCES: NOT YET ASSIGNED", "BREAK SHARP EDGES, REMOVE BURRS",
+                           tol, "BREAK SHARP EDGES, REMOVE BURRS",
                            f"SURFACE TEXTURE: {opts.surface_finish}" if opts.surface_finish else "DO NOT SCALE DRAWING")):
         s, hh = fit(t, 2.0, 54)
         sh.add(Text(x0 + 1.2, y0 + 40.5 - i * 4, s, hh, role="tb"))

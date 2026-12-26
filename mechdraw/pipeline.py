@@ -152,14 +152,16 @@ def generate(path, out_dir, opts=None, name="", progress=None, workers=None, onl
         (out / "png" / f"{stem}.png").write_bytes(png)
         rows.append(dict(page=i + 1, number=sh.number, title=sh.title, kind=sh.meta.get("kind"), part=sh.meta.get("part"),
                          size=sh.size_name, scale=sh.scale, files={**fl, "png": f"png/{stem}.png"}, plan=sh.meta.get("plan"),
-                         views=[v["name"] for v in sh.views], dimensions=len(sh.dims), datums=sh.datums, no_size=sh.meta.get("no_size", [])))
+                         views=[v["name"] for v in sh.views], dimensions=len(sh.dims), datums=sh.datums, no_size=sh.meta.get("no_size", []),
+                         features=sh.meta.get("features", []), tolerances=sh.meta.get("tolerances", [])))
     from .standards import scale_text
     for r in rows:
         r["scale"] = scale_text(r["scale"])
     errs = sum(f["level"] == "error" for f in report)
     man = dict(version=__version__, name=asm.name, set_pdf=f"{base}.pdf", sheets=rows, qa=report,
                summary=dict(sheets=len(rows), errors=errs, warnings=len(report) - errs, parts=len(asm.parts), instances=len(asm.instances)),
-               parts=[dict(id=p.id, item=p.item, number=p.number, name=p.name, qty=p.qty, kind=p.kind, material=p.material) for p in asm.parts],
+               parts=[dict(id=p.id, item=p.item, number=p.number, name=p.name, qty=p.qty, kind=p.kind, category=p.category, material=p.material, finish=p.finish,
+                          size=[round(x, 2) for x in p.size]) for p in asm.parts],
                options=opts.to_dict())
     (out / "manifest.json").write_text(json.dumps(man, indent=2), encoding="utf-8")
     (out / "qa_report.md").write_text(qa_markdown(man), encoding="utf-8")
@@ -193,5 +195,10 @@ def qa_markdown(man):
         if fs:
             L += [f"## {lv.capitalize()}s", "", "| Sheet | Rule | Finding |", "|---|---|---|"]
             L += [f"| {f['sheet']} {f['title']} | {f['rule']} | {f['message'].replace('|', '/')} |" for f in fs] + [""]
-    L.append("Tolerances are deliberately not assigned. A competent person must review every sheet before it is used for manufacture.")
+    given = sum(len(s.get("tolerances", [])) for s in man["sheets"])
+    o = man["options"]
+    L.append(f"{given} tolerance(s) and marks on the sheets, each one approved by a person." if given else "No tolerances are assigned to single sizes.")
+    if not o.get("general_tolerance"):
+        L.append("The general tolerance is not assigned yet.")
+    L += ["", "A competent person must review every sheet before it is used for manufacture."]
     return "\n".join(L) + "\n"

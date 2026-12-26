@@ -157,7 +157,17 @@ drawings of such parts do [J]. The checker reports it as `limited-dimension` and
 - Only characters that the drawing font has. Check: glyphs.
 - When a sheet cannot be drawn at all, the rest of the set is still made and the report says why. Check: generation-failed.
 
-## 11. Left out on purpose
+## 11. Tolerances
 
-Tolerances, fits, geometric tolerances and surface texture per face. The title block says so. The plan for adding them is in
-[`ROADMAP.md`](ROADMAP.md).
+| Rule | How it is done here | Check |
+| --- | --- | --- |
+| No tolerance without a person who has accepted it | Suggestions wait in `review.json`. Only entries in the options are printed, and every sign of a tolerance on a sheet must belong to one | tolerance-not-approved |
+| What was accepted is on the sheet | Each entry is handed out once, to the text that carries the size of its feature. One that finds no place is an error, never dropped | tolerance-missing |
+| Limits are calculated, not typed | `limits.py`: ISO 286-1 from grade and fundamental deviation, ISO 2768-1 for lengths. The class stands with its limits, `Ø62 H7 (+0.030/0)`, so that the shop needs no table | tests |
+| Class, limits, frame and roughness stand with the size they belong to | In the note at the leader, or in the dimension. A frame for an **axis** stands under the diameter. A frame for a **surface** points at the surface, away from the dimension line [I1101] | eye |
+| A frame refers only to datums that are on the sheet | | tolerance-datum |
+| Sizes that lead to a hole with a position tolerance are theoretically exact | They stand in a box, the pitch circle too: the zone sits there, so they have no tolerance of their own [I1101] | tolerance-exact |
+| A box needs a tolerance zone or a datum of the same frame at each end | A size from an edge that the frame does not name keeps its tolerance: in a box nothing would limit it | position-datum |
+| All other sizes fall under a general tolerance | Title block: `ISO 2768-m`, or the text of the person. Without one it says `NOT YET ASSIGNED` | general-tolerance |
+
+Not done yet: a stack-up along a chain of sizes, tolerances in hole tables, material conditions, and limits for threads. See [`ROADMAP.md`](ROADMAP.md).

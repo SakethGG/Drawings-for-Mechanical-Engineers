@@ -7,7 +7,6 @@ that machinist and author tarkka published with the
 
 **Code** means that `mechdraw/qa.py` or the way the sheet is built takes care of it. Glance at it.
 **You** means that no program can judge it. Look at it properly.
-**Later** means that it belongs to tolerances, which are left out for now.
 
 ## Every detail sheet
 
@@ -37,18 +36,20 @@ that machinist and author tarkka published with the
 | 22 | Is there anything a machinist would have to ask? | You |
 | 23 | Is the sheet easy to read at the size at which it will be printed? | You |
 
-## Tolerances (later)
+## Tolerances
 
-| # | Question |
-| --- | --- |
-| 24 | Do critical dimensions have a tolerance? |
-| 25 | Are non-critical tolerances as loose as they can be? |
-| 26 | Do the decimals of size and tolerance match? |
-| 27 | Do the general tolerances suit the part and the process? |
-| 28 | Was the tolerance stack-up of the assembly checked? |
-| 29 | Are geometric tolerances there where form or position matters? |
-| 30 | Do they refer to basic dimensions? |
-| 31 | Are critical surfaces called out with their roughness? |
+An AI review ([`AI_REVIEW.md`](AI_REVIEW.md)) suggests answers to 24, 25, 27, 29 and 31. The person decides.
+
+| # | Question | Who |
+| --- | --- | --- |
+| 24 | Do critical dimensions have a tolerance? | You: suggest, the person decides |
+| 25 | Are non-critical tolerances as loose as they can be? | You: suggest, the person decides |
+| 26 | Do the decimals of size and tolerance match? | Code |
+| 27 | Do the general tolerances suit the part and the process? | You: suggest, the person decides |
+| 28 | Was the tolerance stack-up of the assembly checked? | The person. Nothing here does it |
+| 29 | Are geometric tolerances there where form or position matters? | You: suggest, the person decides |
+| 30 | Do they refer to basic dimensions? | Code |
+| 31 | Are critical surfaces called out with their roughness? | You: suggest, the person decides |
 
 ## Assembly and exploded sheets
 
@@ -70,5 +71,5 @@ that machinist and author tarkka published with the
 | 0 errors in `qa_report.md`? | Code |
 | Is each warning fixed or handed to the person in plain words? | You |
 | Do company, project, names, revision and date look right on every sheet? | You |
-| Does the title block still say `TOLERANCES: NOT YET ASSIGNED`? | Code |
+| Was every tolerance on the sheets accepted by the person, and does the title block say `NOT YET ASSIGNED` where nobody has decided? | Code |
 | Does the person know that a competent engineer has to approve the set? | You |

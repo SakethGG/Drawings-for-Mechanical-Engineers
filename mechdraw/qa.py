@@ -13,6 +13,7 @@ import numpy as np
 
 from .canvas import Arc, Line, Poly, Text, bounds, specks, supported
 from .standards import DIM_STEP_TIGHT, SCALES, SPECK, usable_scales
+from .tolerances import exact_size
 from .view import _crosses, _hits, rects_hit, segs_cross
 
 
@@ -81,6 +82,9 @@ def _through(H, V, inside=0.6):
     if not len(H) or not len(V):
         return 0
     return int(_crosses(H[:, :2] + inside * u, H[:, 2:] - inside * u, V).any(0).sum())
+
+
+TOLERANCE = re.compile(r"±|[│√]|[+-]\.?\d[\d.]*/|/[+-]\.?\d|\b(?:[A-HK-Pa-hk-p]|JS|js)\d{1,2} \(")
 
 
 def check_sheet(sh, opts):
@@ -243,12 +247,46 @@ def check_sheet(sh, opts):
     if dup:
         add("error", "datums", f"datum letter used twice: {', '.join(dup)}")
 
+    # ---- tolerances: what was approved is on the sheet, and nothing else is
+    written = [p.s for p, _ in body if p.role in ("dim", "table")]
+    wanted = sh.meta.get("tolerances", [])
+    have_ids = {q.get("id") for q in sh.meta.get("features", [])}
+    on_sheet, exact = {*sh.datums}, sh.meta.get("exact", {})
+    for q in wanted:
+        if not any(q["text"] in t for t in written):
+            what = "the part has no such feature" if q["feature"] not in have_ids and not q["feature"].startswith("length:") else \
+                "no dimension between these two places" if q["feature"].startswith("length:") else "no view shows it, or no room"
+            add("error", "tolerance-missing", f"approved, but not on the sheet: {q['text']} for {q['feature']} ({what})")
+        lost = [L for L in q["datums"] if L not in on_sheet]
+        if lost:
+            add("error", "tolerance-datum", f"{q['text']} refers to datum {', '.join(lost)}, which is not on this sheet")
+    for t in written:
+        rest = t
+        for q in sorted(wanted, key=lambda q: -len(q["text"])):
+            rest = rest.replace(q["text"], "")
+        if exact:                                        # boxed sizes belong to a position tolerance
+            rest = re.sub(r"│([^│]*)│", r"\1", rest)
+        if TOLERANCE.search(rest):
+            add("error", "tolerance-not-approved", f"{t!r} carries a tolerance that nobody has approved")
+    for q in sh.dims:
+        places, held = (sh.meta.get(k, {}).get(q.get("axis"), ()) for k in ("exact", "held"))
+        if not q.get("span") or "│" in q["text"] or not any(abs(v - w) < 6e-3 for v in q["span"] for w in places):
+            continue
+        if not exact_size(q["span"], places, held):
+            if not TOLERANCE.search(q["text"]):
+                add("warning", "position-datum", f"{q['text']} leads from an edge to holes with a position tolerance that does not refer to this edge. "
+                                                 "So the general tolerance holds here. Name the edge as a datum in the frame if the holes have to be exact from it")
+        else:
+            add("warning", "tolerance-exact", f"{q['text']} leads to a hole with a position tolerance and has a tolerance of its own. One of the two is too much")
+
     # ---- title block
     if sh.meta.get("kind") == "part" and not sh.meta.get("material"):
         add("warning", "material", "material is not specified")
     said = " ".join([str(sh.meta.get("finish") or "")] + sh.meta.get("notes", [])).upper()
     if sh.meta.get("kind") == "part" and re.search(COATED, str(sh.meta.get("finish") or "").upper()) and not re.search(r"(BEFORE|AFTER|PRIOR TO) ", said):
         add("warning", "coating", "a coating is given, but not whether the sizes apply before or after it. Set the option `coating`")
+    if sh.meta.get("kind") == "part" and not opts.general_tolerance:
+        add("warning", "general-tolerance", "no general tolerance is given, so sizes without one of their own are open")
     if not opts.drawn_by or not opts.company:
         add("warning", "title-block", "company or drawn-by field is empty")
     for i in sh.issues:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
+from itertools import groupby
 from types import SimpleNamespace
 
 import numpy as np
@@ -16,6 +17,7 @@ from .orient import frame_map, orient
 from .projection import DIRS, FRAMES, clip_circle, hlr_task, project, section
 from .jobs import run_many
 from .standards import ANSI_SERIES, ISO_SERIES, SHEETS, THREAD_GAP, mass_text, parse_scale, scale_text, usable_scales
+from .tolerances import Tolerances, feature_list
 from .view import View, fmt
 
 base = lambda v: v.split("#")[0]              # "right#0" is a cut across a shaft, seen like the right view
@@ -32,7 +34,8 @@ class PartPlan:
 
     def __init__(self, part, opts, threads=None, up="z", fits=None, near=None):
         self.part, self.opts, self.fits = part, opts, fits or {}
-        self.over = dict((opts.parts.get(part.id) or {}).get("plan") or {})
+        own = opts.parts.get(part.id) or {}
+        self.over, self.tolerances = dict(own.get("plan") or {}), own.get("tolerances") or []
         self.shape, self.F = orient(part.shape, self.over, up)
         self.near = SimpleNamespace(fits=self.fits, bolts=(near or {}).get("bolts") or {}, seats=self._seats((near or {}).get("seats") or []))
         self.threads_inferred = 0
@@ -381,6 +384,17 @@ class PartPlan:
         n = (len(self.datum_face) + len(self.datum_round) + (1 if self.axis_datum else 0)) if self.opts.datums else 0
         return iter(LETTERS[n:])
 
+    def datum_places(self, letters):
+        """(axis, coordinate) of what these datums hold: a flat face one place, the axis of a bore or boss two."""
+        for L in letters or ():
+            if L in self.datum_face:
+                yield self.datum_face[L][:2]
+            elif L in self.datum_round:
+                _, ax, c = self.datum_round[L]
+                yield from zip(others(ax), c)
+            elif L == "A" and self.axis_datum:
+                yield from ((k, 0.0) for k in others(0))
+
     def describe(self):
         return dict(views=self.views, sections={k: dict(axis=AX[a], at=r3(v)) for k, (a, v) in self.sections.items()},
                     turned=bool(self.turned), datums={k: dict(axis=AX[v[0]], at=r3(v[1])) for k, v in self.datum_face.items()},
@@ -414,10 +428,20 @@ class Dims:
         self._round, self._shown = plan.seen             # what each view shows does not depend on the scale
         self.round_datums = dict(plan.datum_round) if plan.opts.datums else {}         # letters that still need a place
         self.leaders = defaultdict(int)
+        self.tol = Tolerances(self.approved(), self.opts)
+        for v, V in [*views.items(), *cuts.items()]:     # lengths get their tolerance where the dimension is written
+            V.tol, V.signs = self.tol, {AX[k]: q[1] for k in range(3) for q in [self.in_plane(v, k)] if q}
 
     # -- helpers
+    def approved(self):
+        return self.p.tolerances
+
     def f(self, v):
         return fmt(v, self.opts)
+
+    def dia(self, kind, ax, d, centres=()):
+        """Ø62, with its tolerance when one has been approved."""
+        return f"Ø{self.f(d)}{self.tol.size(kind, ax, d, centres)}"
 
     def in_plane(self, view, ax):
         """(0 horizontal or 1 vertical, sign) of model axis `ax` in this view, or None."""
@@ -683,6 +707,7 @@ class Dims:
         self._chamfers()
         for t in tilts:
             self._tilt(t)
+        self._marks()
         self._asked()
         self._emit()
 
@@ -781,22 +806,25 @@ class Dims:
                 self.pos.pop(k, None)
 
     # -- holes
-    def _hole_lines(self, g, twins, v=None, inside=None):
+    def _hole_lines(self, g, twins, v=None, inside=None, marks=True):
+        """The note on a group of equal holes. marks: with the tolerance frames and the roughness, each under its own diameter."""
         h, f = g[0], self.f
-        n = len(g) * (1 + len(twins))
-        size = f"GROOVE Ø{f(h.core)} TO Ø{f(h.d)}" if h.core else h.thread or f"Ø{f(h.d)}"
-        lines = [(f"{n}X " if n > 1 else "") + size + (" THRU" if h.thru else f" ↧{f(h.depth)}")]
+        n, cs = len(g) * (1 + len(twins)), [q.c for q in g]
+        dia = lambda d: self.dia("hole", h.ax, d, cs)
+        under = lambda text, d: [text] + (self.tol.marks("hole", h.ax, d, cs) if marks else [])
+        size = f"GROOVE Ø{f(h.core)} TO Ø{f(h.d)}" if h.core else h.thread or dia(h.d)
+        lines = under((f"{n}X " if n > 1 else "") + size + (" THRU" if h.thru else f" ↧{f(h.depth)}"), h.d)
         if self.stepped(h):
-            return lines + [f"⌴ Ø{f(d)} ↧{f(dep)}" for d, dep in self.stepped(h)]
+            return lines + [t for d, dep in self.stepped(h) for t in under(f"⌴ {dia(d)} ↧{f(dep)}", d)]
         face, closed = recesses(h)
         if len(face) == 2 and face[0][:2] == face[1][:2]:
-            lines.append(f"⌴ Ø{f(face[0][0])} ↧{f(face[0][1])} BOTH ENDS")
+            lines += under(f"⌴ {dia(face[0][0])} ↧{f(face[0][1])} BOTH ENDS", face[0][0])
         else:                                            # different bores from the two ends: say which is which
             side = {DIRS[v][1]: " NEAR SIDE", -DIRS[v][1]: " FAR SIDE"} if v and len({q[2] for q in face}) == 2 else {}
-            lines += [f"⌴ Ø{f(d)} ↧{f(dep)}{side.get(s, '')}" for d, dep, s in face]
+            lines += [t for d, dep, s in face for t in under(f"⌴ {dia(d)} ↧{f(dep)}{side.get(s, '')}", d)]
         if h.csk:
             lines.append(f"⌵ Ø{f(h.csk[0])} X {h.csk[1]:g}°" + " BOTH ENDS" * h.csk_both)
-        return lines + [f"INSIDE Ø{f(d)} X {f(hi - lo)} LONG" for d, lo, hi in (closed if inside is None else inside)]
+        return lines + [t for d, lo, hi in (closed if inside is None else inside) for t in under(f"INSIDE {dia(d)} X {f(hi - lo)} LONG", d)]
 
     def _recesses(self, g, twins):
         """A recess closed in inside a bore is sized and located where a section shows its wall. Returns those left for the note."""
@@ -806,7 +834,8 @@ class Dims:
                 step = recesses(q)[1][i]
                 cut = self.cut_view(q, step)
                 if cut:
-                    self.call(*cut, [(f"{n}X " if n > 1 else "") + f"Ø{self.f(d)} X {self.f(hi - lo)} LONG"], [("Ø", r3(d))], 9,
+                    self.call(*cut, [(f"{n}X " if n > 1 else "") + f"{self.dia('hole', q.ax, d, [q.c])} X {self.f(hi - lo)} LONG",
+                                     *self.tol.marks("hole", q.ax, d, [q.c])], [("Ø", r3(d))], 9,
                               self.round_datum(q.ax, q.c, [d]))
                     near = min(step[1:], key=lambda x: abs(x - self.p.origin[q.ax]))
                     self.loc(q.ax, near, cut[0], self.span(q.ax, q.c, near, near, d / 2), "recess", 60)
@@ -855,10 +884,21 @@ class Dims:
             lines = self._hole_lines(g, twins, v, self._recesses(g, twins))
             self.model_defined += [("Ø", r3(h.d), "hole floor")] * sum(q.odd for q in g)
             bc = bolt_circle(g, self.F)
+            place = self.tol.position("hole", h.ax, [h.d, *(s[0] for s in h.steps)], [q.c for q in g])
+            if place is not None and not (bc and set(place) - set(self.p.datum_face)):       # a pitch circle around a datum axis needs no other place
+                for q in [bc[0]] if bc else [q.c for q in g]:
+                    for k_, v_ in zip(others(h.ax), q):
+                        self.tol.fix(AX[k_], v_)
+                for k_, v_ in self.p.datum_places(place):
+                    self.tol.hold(AX[k_], v_)
             covers = ([("Ø", r3(s[0])) for s in h.steps] or [("Ø", r3(h.d))]) + [("Ø", h.core)] * bool(h.core)
             if bc:
                 places = len({(round(q.c[0], 2), round(q.c[1], 2)) for q in g})
-                lines.append((f"{places} PLACES " if places < len(g) else "") + f"EQ SP ON Ø{self.f(bc[1])} {'PCD' if self.opts.standard == 'ISO' else 'B.C.'}")
+                pcd = f"Ø{self.f(bc[1])}"
+                if place is not None:
+                    self.tol.fix("pcd", bc[1])
+                    pcd = f"│{pcd}│"
+                lines.append((f"{places} PLACES " if places < len(g) else "") + f"EQ SP ON {pcd} {'PCD' if self.opts.standard == 'ISO' else 'B.C.'}")
                 covers.append(("Ø", bc[1]))
             if twins:
                 lines.append(f"{len(g)} EACH END")
@@ -940,11 +980,13 @@ class Dims:
                  for i, (d, lo, hi) in enumerate(st)]
         if not all(reach):
             return False
+        if any(self.tol.needs_note("hole", 0, s[0], [h.c], self._room(V, s[0])) for s in st):
+            return False
         letter = self.round_datum(0, h.c, [s[0] for s in st])
         for (d, lo, hi), sides in zip(st, reach):
             side = min(sides, key=lambda s: ((hi if s == "right" else lo) not in (h.lo, h.hi), len(V.linear[s])))
             x, L = hi if side == "right" else lo, letter if letter and abs(self.p.datum_round[letter][0] - d) < 5e-3 else None
-            V.dim(side, -d / 2, d / 2, x, x, d, "Ø", axis="Ø", datum=L)
+            V.dim(side, -d / 2, d / 2, x, x, d, "Ø", self.tol.size("hole", 0, d, [h.c]), axis="Ø", datum=L)
             self.required[("Ø", r3(d))] = "bore"
             if len(sides) == 1 and len(st) > 1:          # bored from this end, down to a shoulder
                 a, b = (lo, h.hi) if side == "right" else (h.lo, hi)
@@ -952,6 +994,11 @@ class Dims:
                     V.dim("top", a, b, d / 2, d / 2, b - a, axis=AX[0])
                     self.required[(AX[0], r3(b - a))] = "bore depth"
         return True
+
+    @staticmethod
+    def _room(V, d):
+        """Text heights between the arrows of a dimension of this size."""
+        return (d * V.s - 7.5) / V.h
 
     def _axes(self):
         """The axis of every bore and boss of some size, in all views where it is seen from the side. Also where nothing else shows it."""
@@ -986,7 +1033,7 @@ class Dims:
                 g = groups[k][0]
                 L = LETTERS[letters % len(LETTERS)]
                 letters += 1
-                size = " ".join(self._hole_lines([g[0]], [], v))
+                size = " ".join(self._hole_lines([g[0]], [], v, marks=False))
                 if self.faces_view(g[0]) == -DIRS[v][1]:
                     size += " FAR SIDE"
                 order = sorted(g, key=lambda h: (round(h.c[ib if ib == 0 else 1], 1), h.c[0]))
@@ -1019,7 +1066,7 @@ class Dims:
                 if R:
                     dep = R - min(abs(ss[0].lo), abs(ss[0].hi))
             shown = any(s is f for r in self.p.removed for _, f in r["items"] for s in ss)      # depth is on the cross-section
-            t = (f"{len(ss)}X " if len(ss) > 1 else "") + f"SLOT {self.f(w)} X {self.f(cc + w)} " + \
+            t = (f"{len(ss)}X " if len(ss) > 1 else "") + f"SLOT {self.f(w)}{self.tol.size('slot', ax, w)} X {self.f(cc + w)} " + \
                 ("THRU" if thru else "" if shown else f"↧{self.f(dep)}")
             t = t.strip()
             if not v:
@@ -1052,7 +1099,7 @@ class Dims:
                 for i, c in ((a, s.c[0]), (k, s.c[1])):
                     if not (self.p.turned and i != 0 and abs(c) < 1e-3):
                         self.loc(i, c, ax, bx, "slot", 60, ("slot", ax, w, cc, d, entry))
-            self.call(v, tg, [t], [("slot", w)], 9)
+            self.call(v, tg, [t, *self.tol.marks("slot", ax, w)], [("slot", w)], 9)
 
     def in_groove(self, m):
         return any(h.core and h.ax == m.ax and abs(h.core / 2 - m.r) < 5e-3 and math.dist(h.c, [m.loc[k] for k in others(m.ax)]) < 1e-2
@@ -1070,7 +1117,6 @@ class Dims:
             for c, m in ms.items():
                 by[self.view_along(ax, 0, lambda v: self.rim(v, self.pt(v, self.at(ax, c, m.hi)), {m.r}))].append((c, m))
             for v, group in by.items():
-                t = (f"{len(group)}X " if len(group) > 1 else "") + f"Ø{self.f(d)}"
                 if not v and self._boss_side(ax, d, group):
                     continue
                 if not v:                                # buried: say so instead of pointing at nothing
@@ -1088,7 +1134,79 @@ class Dims:
                 if letter:
                     q = self.p.datum_round[letter][2]
                     tg = [t_ for t_, (c, _) in zip(tg, group) if math.dist(c, q) < 0.02]
-                self.call(v, tg, [t], [("Ø", d)], 8, letter)
+                t = (f"{len(group)}X " if len(group) > 1 else "") + self.dia("shaft", ax, d)
+                self.call(v, tg, [t, *self.tol.marks("shaft", ax, d)], [("Ø", d)], 8, letter)
+
+    def _marks(self):
+        """Tolerance frames and roughness that no note on a size has taken: a leader of their own, to the surface they are for."""
+        for fid, rows in self.tol.left().items():
+            kind, ax, val, centres = rows[0]["kind"], rows[0]["ax"], rows[0]["v"][0], ()
+            spots = {}                                   # view -> targets on a visible edge of this surface
+            if kind == "face":
+                for f in self.F.planes(ax):
+                    if abs(f.off - val) < 0.02 and (f.n[ax] > 0) == (rows[0]["extra"] == "+"):
+                        self._edge_on(ax, f, spots)
+            elif kind in ("hole", "shaft"):
+                if kind == "hole":
+                    own = [(h.c, lo, hi) for h in self.F.holes if h.ax == ax for d, lo, hi in h.steps or [(h.d, h.lo, h.hi)] if abs(d - val) < 6e-3
+                           and (not rows[0]["extra"] or math.dist(h.c, rows[0]["extra"]) < 0.02)]
+                else:
+                    own = [(tuple(m.loc[k] for k in others(ax)), m.lo, m.hi) for m in self.F.bosses if m.ax == ax and abs(2 * m.r - val) < 6e-3]
+                centres = [c for c, *_ in own]
+                for c, lo, hi in own:
+                    self._walls_of(ax, c, val / 2, lo, hi, kind == "hole", spots)
+            best = max(spots, key=lambda v: (len(spots[v]) > 1, v == "front", len(spots[v])), default=None)
+            if best:
+                self.call(best, spots[best][:8], [r["text"] for r in rows], (), 9)
+                for r in rows:
+                    r["printed"] = True
+
+    def _edge_on(self, ax, f, spots):
+        """Points where a flat face is seen as a line, with the direction of its open side."""
+        for v in self.views:
+            along = self.in_plane(v, ax)
+            j = next((k for k in others(ax) if self.in_plane(v, k)), None) if along else None
+            if j is None:
+                continue
+            out = [0.0, 0.0]
+            out[along[0]] = along[1] * (1 if f.n[ax] > 0 else -1)
+            k = 3 - ax - j
+            cut = self.p.sections.get(v)                 # in a section, not at the mouth of a hole that goes into the face
+            into = [(h.c, d / 2 + 1e-3) for h in self.F.holes if cut and h.ax == ax for d, lo, hi in h.steps or [(h.d, h.lo, h.hi)]
+                    if abs((hi if f.n[ax] > 0 else lo) - f.off) < 0.02]
+
+            def spot(t):
+                q = [0.0, 0.0, 0.0]
+                q[ax], q[j], q[k] = f.off, f.box[j] + t * (f.box[j + 3] - f.box[j]), f.box[k]
+                P = self.pt(v, q)
+                return P if self.on_edge(v, P) and not any(math.dist(c, [q[n] if n == j else cut[1] for n in others(ax)]) < r for c, r in into) else None
+            found = [P for P in map(spot, (.5, .35, .65, .2, .8, .1, .9)) if P]
+            if not found:                                # a narrow ring: the middle of each stretch that shows
+                fine = [n / 100 for n in range(1, 100, 2)]
+                runs = [list(g) for ok, g in groupby(fine, key=lambda t: spot(t) is not None) if ok]
+                found = [spot(g[len(g) // 2]) for g in runs]
+            if found:
+                spots.setdefault(v, []).extend((P, 0, tuple(out)) for P in found)
+
+    def _walls_of(self, ax, c, r, lo, hi, bore, spots):
+        """Points on a cylinder: on its outline where it is seen from the side, on its circle where it is seen from the end."""
+        for v in self.views:
+            side = self.in_plane(v, ax)
+            if side:
+                a = next(k for k in others(ax) if self.in_plane(v, k))
+                i, sg = self.in_plane(v, a)
+                for t in (.5, .3, .7, .15, .85):
+                    for w in (1, -1):
+                        q = list(c)
+                        q[others(ax).index(a)] += w * r
+                        P, out = self.pt(v, self.at(ax, q, lo + t * (hi - lo))), [0.0, 0.0]
+                        out[i] = w * sg * (-1 if bore else 1)
+                        if self.on_edge(v, P):
+                            spots.setdefault(v, []).append((P, 0, tuple(out)))
+            else:
+                P = self.pt(v, self.at(ax, c, hi))
+                if self.rim(v, P, {r}):
+                    spots.setdefault(v, []).append((P, r))
 
     def _boss_side(self, ax, d, group):
         """A boss that no view shows round, such as one on the far side, gets its diameter where it is seen from the side."""
@@ -1106,7 +1224,8 @@ class Dims:
                 continue
             e = end * along[1]
             side = (("left", "right") if along[0] == 0 else ("bottom", "top"))[(end == m.hi) == (along[1] > 0)]
-            self.views[w].dim(side, *sorted((mid * sg - m.r, mid * sg + m.r)), e, e, d, (f"{len(group)}X " if len(group) > 1 else "") + "Ø", axis="Ø")
+            self.views[w].dim(side, *sorted((mid * sg - m.r, mid * sg + m.r)), e, e, d, (f"{len(group)}X " if len(group) > 1 else "") + "Ø",
+                                self.tol.size("shaft", ax, d), axis="Ø")
             self.required[("Ø", d)] = "boss"
             for q, _ in group:
                 for k, x in zip(others(ax), q):
@@ -1427,16 +1546,21 @@ class Dims:
                     opt.append((m.lo - b[0], 1, "left", m.lo))
             n = len(ms)
             pre = (f"{n}X " if n > 1 else "") + "Ø"
-            if opt:
+            if self.tol.needs_note("shaft", 0, d, room=self._room(V, d)):
+                m = max(ms, key=lambda m: m.hi - m.lo)
+                at = [((m.lo + k * (m.hi - m.lo), q), 0, (0, q)) for k in (.5, .3, .7, .15, .85) for q in (r, -r)]
+                self.call("front", [t for t in at if self.on_edge("front", t[0])] or at[:2],
+                          [pre + self.dia("shaft", 0, d)[1:], *self.tol.marks("shaft", 0, d)], [("Ø", d)], 9, "A" if self.opts.datums and d == A else None)
+            elif opt:
                 opt.sort()
                 same = [o for o in opt if abs(o[0] - opt[0][0]) < 1e-6]
                 _, _, side, x = min(same, key=lambda o: len(V.linear[o[2]]))
                 self.required[("Ø", d)] = "diameter"
-                V.dim(side, -r, r, x, x, d, pre, axis="Ø", datum="A" if self.opts.datums and d == A else None)
+                V.dim(side, -r, r, x, x, d, pre, self.tol.size("shaft", 0, d), axis="Ø", datum="A" if self.opts.datums and d == A else None)
             else:                                        # groove or neck between larger diameters
                 m = ms[0]
                 w, x = m.hi - m.lo, (m.lo + m.hi) / 2
-                t = [f"{f'{n}X ' if n > 1 else ''}{self.f(w)} WIDE X Ø{self.f(d)}"]
+                t = [f"{f'{n}X ' if n > 1 else ''}{self.f(w)} WIDE X {self.dia('shaft', 0, d)}"]
                 if w * V.s < 4 and len(self.details) < 2:
                     deep = max((q.r for q in prof if q.hi <= m.lo + 1e-2 or q.lo >= m.hi - 1e-2), default=r) - r
                     self.required[("Ø", d)] = "diameter"
@@ -1684,6 +1808,9 @@ def iso_picture(shape, color, frame, px_target=900):
 class TiltDims(Dims):
     """Dimensions of an auxiliary view. What the principal views say already is left out."""
 
+    def approved(self):
+        return ()                                        # its axes are not those of the part, so no feature here has a name
+
     def loc(self, ax, v, pref, box, what, weight, group=None):
         T = self.p
         if ax == 2 or ax == T.pi and what in ("face", "extent") and any(abs(v - q) < 0.02 for q in T.known):
@@ -1845,7 +1972,7 @@ class PartSheet:
         for v in views.values():
             v.finish()
         for v in list(views.values()) + extra:           # callouts that found no room are given in the notes
-            keep = [t for t in v.dropped if t.startswith(("datum ", "hole tag ", "balloon ", "flag note "))]
+            keep = [t for t in v.dropped if t.startswith(("datum ", "hole tag ", "balloon ", "flag note ", "│", "√"))]
             d.unplaced += [t for t in v.dropped if t not in keep]
             v.dropped = keep
         return views, d, extra
@@ -1864,7 +1991,7 @@ class PartSheet:
             j, sw = d.in_plane(v, 3 - f.ax)
             side = (("left", "right"), ("bottom", "top"))[i][f.entry * sg > 0]
             e = math.sqrt(max(R * R - f.w * f.w / 4, 0)) * f.entry * sg
-            V.dim(side, f.c[1] * sw - f.w / 2, f.c[1] * sw + f.w / 2, e, e, f.w, axis="slot")
+            V.dim(side, f.c[1] * sw - f.w / 2, f.c[1] * sw + f.w / 2, e, e, f.w, suffix=d.tol.size("slot", f.ax, f.w), axis="slot")
         for kind, f in r["items"]:
             if kind == "flat":
                 by[f.ax].add((r3(f.off), f.off * f.n[f.ax] > 0))
@@ -1949,7 +2076,8 @@ class PartSheet:
         views, d, extra = self.make_views(scale, h, density, self._max_rows(size, h))
         sh = new_sheet(size, part.number, part.name, scale, o)
         tb = title_block(sh, o, dict(title=part.name, number=part.number, material=part.material, finish=part.finish or o.default_finish,
-                                     mass=mass_text(part.volume, part.material, o.units), sheet_no=sheet_no, sheets=sheets, kind="part"))
+                                     mass=mass_text(part.volume, part.material, o.units), sheet_no=sheet_no, sheets=sheets, kind="part",
+                                     toleranced=bool(self.plan.tolerances)))
         fixed = [tb] + ([revision_block(sh, o)] if o.revision_block else [])
         x0, y0, x1, y1 = sh.frame
         area = (x0 + 4, y0 + 4, x1 - 4, y1 - 4)
@@ -1996,7 +2124,9 @@ class PartSheet:
                        required=[(a, v, w) for (a, v), w in d.required.items()], limited=self._limited(d),
                        no_size=[dict(what=w, axis=a, at=r3(v)) if a in AXN else dict(what=w, size=f"{a} {v:g}") if v is not None else
                                 dict(what=w, text=a) if w == "note" else dict(what=w) for a, v, w in d.model_defined],
-                       notes=notes, density=density,
+                       notes=notes, density=density, tolerances=d.tol.report(), exact={k: sorted(v) for k, v in d.tol.exact.items()},
+                       held={k: sorted(v) for k, v in d.tol.held.items()},
+                       features=feature_list(self.plan.F, sh.dims, self.plan.describe(), self.plan.near, group_holes(self.plan.F.holes)),
                        lanes=max([n for v in views.values() for n in v.lanes_used.values()] + [0]))
         return sh
 

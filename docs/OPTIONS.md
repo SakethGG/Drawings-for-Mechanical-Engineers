@@ -45,6 +45,7 @@ them are optional. The definitions are in `mechdraw/standards.py` (`Options`). A
 | `default_finish` | empty | Finish for parts that have none of their own |
 | `coating` | empty | `after`: parts with a finish get the note `ALL DIMENSIONS APPLY AFTER COATING`. `before`: the same with BEFORE. A coating adds thickness, so the shop has to know which one is meant |
 | `surface_finish` | empty | General roughness, for example `Ra 3.2` |
+| `general_tolerance` | empty | For all sizes without a tolerance of their own: `f`, `m`, `c` or `v` prints `ISO 2768-f` and so on. Any other text of up to 40 characters is printed as it is, for a house rule |
 | `notes` | `[]` | Lines for the notes of every detail sheet |
 
 ## Parts
@@ -67,6 +68,23 @@ the file does.
 | `finish` | Text for the title block |
 | `kind` | `make`: gets a detail sheet. `buy`: only a row in the parts list |
 | `plan` | Views, sections, origin, scale, details, single dimensions, flag notes. See [`PLAN_OVERRIDES.md`](PLAN_OVERRIDES.md) |
+| `tolerances` | Tolerances of single features that a person has accepted. Usually written by `approve` or the web page, see [`AI_REVIEW.md`](AI_REVIEW.md) |
+
+### Tolerances
+
+```json
+"P003": {"tolerances": [
+  {"feature": "shaft:x:30", "type": "size", "value": "k6"},
+  {"feature": "length:x:0:40", "type": "size", "value": "+0.1/-0.05"},
+  {"feature": "shaft:x:25", "type": "geometric", "symbol": "runout", "value": 0.02, "datums": ["A"]},
+  {"feature": "face:y:-20:-", "type": "roughness", "value": 1.6}
+]}
+```
+
+- `feature` is an id from `python -m mechdraw brief OUT P003`: `hole`, `shaft` and `slot` with axis and size, `face` with axis, position and side, `length` with axis and both ends, in the drawing frame.
+- `size`: an ISO 286 class (letters d to h, js, k, m, n, p, grades 4 to 11, up to 500 mm; capitals for holes and slots), or limits such as `±0.1` and `+0.1/-0.05`. A length also takes a class of ISO 2768 (`f`, `m`, `c`, `v`). The program works out the limits.
+- `geometric`: `position`, `coaxiality`, `perpendicularity`, `parallelism`, `flatness`, `cylindricity`, `roundness`, `runout`, `total_runout`. `value` is the width of the zone in millimetres.
+- `roughness`: Ra 0.2, 0.4, 0.8, 1.6, 3.2, 6.3, 12.5 or 25 micrometres.
 
 ## Settings of the web server
 
