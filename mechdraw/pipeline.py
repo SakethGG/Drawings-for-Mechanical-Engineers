@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__, jobs
 from .loader import load_step, number
-from .mates import find_fits, infer_threads
+from .mates import find_fits, find_screws, find_seats
 from .standards import ANSI_SERIES, ISO_SERIES, Options
 
 
@@ -38,9 +38,9 @@ def inspect(path, name=""):
 
 
 # ------------------------------------------------------------------ workers
-def _part_job(part, up, opts, threads, fits):
+def _part_job(part, up, opts, threads, fits, near):
     from .part_sheet import PartSheet
-    return PartSheet(part, opts, threads, opts.up_axis if opts.up_axis != "auto" else up, fits).build(0, 0)
+    return PartSheet(part, opts, threads, opts.up_axis if opts.up_axis != "auto" else up, fits, near).build(0, 0)
 
 
 def _asm_job(asm, survey, opts):
@@ -97,11 +97,11 @@ def generate(path, out_dir, opts=None, name="", progress=None, workers=None, onl
     asm = load_step(path, name)
     apply_overrides(asm, opts)
     say(0.10, f"Found {len(asm.parts)} unique parts, {len(asm.instances)} in total")
-    survey, threads, fits = None, {}, {}
+    survey, threads, fits, bolts, seats = None, {}, {}, {}, {}
     if asm.is_assembly:
         from .assembly_sheet import survey_all
         survey = survey_all(asm)
-        threads, fits = infer_threads(asm, survey), find_fits(asm, survey)
+        (threads, bolts), fits, seats = find_screws(asm, survey), find_fits(asm, survey), find_seats(asm, survey)
         jobs.release()
     make = [p for p in asm.parts if p.kind == "make"] if opts.part_sheets else []
     if not asm.is_assembly and opts.part_sheets:
@@ -113,7 +113,8 @@ def generate(path, out_dir, opts=None, name="", progress=None, workers=None, onl
         raise ValueError("Nothing to draw: turn on at least one kind of sheet")
     asm_sheets, part_sheets, failures = [], {}, []
     todo = {"assembly": (_asm_job, asm, survey, opts)} if do_asm else {}
-    todo |= {p.id: (_part_job, p, asm.up, opts, threads.get(p.id), fits.get(p.id)) for p in make}
+    todo |= {p.id: (_part_job, p, asm.up, opts, threads.get(p.id), fits.get(p.id),
+                     dict(bolts=bolts.get(p.id), seats=seats.get(p.id))) for p in make}
     by_id = {p.id: p for p in make}
     with jobs.Workers(workers or min(os.cpu_count() or 2, 6 if jobs.FORK else 4, len(todo))) as pool:
         for done, (key, r) in enumerate(pool.run(todo), 1):

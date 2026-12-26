@@ -12,7 +12,7 @@ from .canvas import Arc, Line, Text
 from .features import AX, _vertices, bolt_circle, flank_angle, group_holes, others, r3, recesses, turned_axis
 from .frame import measure_notes, new_sheet, notes_block, revision_block, table, text_height, title_block
 from .layout import GAP, arrange, centre, commit, free_spot, translate
-from .orient import orient
+from .orient import frame_map, orient
 from .projection import DIRS, FRAMES, clip_circle, hlr_task, project, section
 from .jobs import run_many
 from .standards import ANSI_SERIES, ISO_SERIES, SHEETS, THREAD_GAP, mass_text, parse_scale, scale_text, usable_scales
@@ -30,10 +30,11 @@ BORE = 12.0                                      # mm on paper: from here on the
 class PartPlan:
     """What to draw. Built automatically; every field can be overridden through options.parts[id].plan."""
 
-    def __init__(self, part, opts, threads=None, up="z", fits=None):
+    def __init__(self, part, opts, threads=None, up="z", fits=None, near=None):
         self.part, self.opts, self.fits = part, opts, fits or {}
         self.over = dict((opts.parts.get(part.id) or {}).get("plan") or {})
         self.shape, self.F = orient(part.shape, self.over, up)
+        self.near = SimpleNamespace(fits=self.fits, bolts=(near or {}).get("bolts") or {}, seats=self._seats((near or {}).get("seats") or []))
         self.threads_inferred = 0
         for h in self.F.holes:
             for d, t in (threads or {}).items():
@@ -51,6 +52,16 @@ class PartPlan:
         self._datums()
         for t in self.tilts:
             t.set_origin(self.origin)
+
+    def _seats(self, seats):
+        """Faces that touch another part, in the drawing frame: [(axis, position, "+" or "-", partner)]."""
+        move, out = frame_map(self.part.shape, self.shape) if seats else None, []
+        for point, normal, partner in seats if move else ():
+            n, q = move[0] @ np.array(normal, float), move[0] @ np.array(point, float) + move[1]
+            ax = int(np.argmax(np.abs(n)))
+            if abs(n[ax]) > 0.999:
+                out.append((ax, float(q[ax]), "+" if n[ax] > 0 else "-", partner))
+        return out
 
     # ------------------------------------------------------------- views
     def _views(self):
@@ -1685,9 +1696,9 @@ class TiltDims(Dims):
 
 
 class PartSheet:
-    def __init__(self, part, opts, threads=None, up="z", fits=None):
+    def __init__(self, part, opts, threads=None, up="z", fits=None, near=None):
         self.part, self.opts, self.scales = part, opts, usable_scales(opts.standard)
-        self.plan = p = PartPlan(part, opts, threads, up, fits)
+        self.plan = p = PartPlan(part, opts, threads, up, fits, near)
         sh = p.shape
         plain = [v for v in p.views if v not in p.sections]
         jobs = [hlr_task(t.shape, FRAMES["front"], False) for t in p.tilts] + [hlr_task(sh, FRAMES[v]) for v in plain] + ([hlr_task(sh, FRAMES[p.picture], False)] if opts.isometric else [])

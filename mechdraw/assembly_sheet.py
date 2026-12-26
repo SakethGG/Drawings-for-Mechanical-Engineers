@@ -33,11 +33,12 @@ OTHER_SIDES = {"iso_below": "BELOW", "iso_left": "THE LEFT", "iso_back": "BEHIND
 
 def survey(shape, floor):
     """What the set needs to know about one part: mesh, holes, slots, bosses, turning axis, and whether it is a solid shaft."""
-    out = SimpleNamespace(mesh=raster.mesh(shape, 0.001, 0.35, floor), holes=[], slots=[], bosses=[], axis=None, solid=False)
+    out = SimpleNamespace(mesh=raster.mesh(shape, 0.001, 0.35, floor), holes=[], slots=[], bosses=[], planes=[], axis=None, solid=False)
     F = analyse(shape, bbox(shape))
     for m in F.bosses:
         m.topo = None                                    # shapes do not travel between processes
     out.holes, out.slots, out.bosses, out.axis = F.holes, F.slots, F.bosses, turned_axis(F)
+    out.planes = [(tuple(f.n), tuple(f.box)) for f in sorted(F.faces, key=lambda f: -f.area) if f.kind == "plane" and f.ax >= 0]        # largest first
     if out.axis:
         ax, c = out.axis
         w = max(F.size[i] for i in range(3) if i != ax)
@@ -47,7 +48,7 @@ def survey(shape, floor):
 
 
 def _mesh_only(shape):
-    return SimpleNamespace(mesh=raster.mesh(shape, 0.004, 0.5), holes=[], slots=[], bosses=[], axis=None, solid=False)
+    return SimpleNamespace(mesh=raster.mesh(shape, 0.004, 0.5), holes=[], slots=[], bosses=[], planes=[], axis=None, solid=False)
 
 
 def survey_all(asm):

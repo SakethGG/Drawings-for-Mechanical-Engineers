@@ -6,9 +6,13 @@ import math
 from collections import Counter
 
 import numpy as np
+from OCP.BRepAdaptor import BRepAdaptor_Curve
+from OCP.TopAbs import TopAbs_EDGE
+from OCP.TopoDS import TopoDS
 
 from . import raster
 from .features import analyse, others, read_faces, turned_axis
+from .loader import explore
 from .projection import transform
 
 
@@ -191,3 +195,27 @@ def orient(shape, plan=None, up="z"):
             y /= np.linalg.norm(y)
             z = tuple(np.cross(np.array(x, float), y))
     return _turn(shape, F, x, z, o)
+
+
+def frame_map(before, after):
+    """(R, t) with after = R @ before + t for two copies of one shape, found from points on their edges. None when it is not clear."""
+    def points(shape):
+        out = []
+        for e in itertools.islice(explore(shape, TopAbs_EDGE), 200):
+            try:
+                c = BRepAdaptor_Curve(TopoDS.Edge_s(e))
+                a, b = c.FirstParameter(), c.LastParameter()
+                out += [(q.X(), q.Y(), q.Z()) for q in (c.Value(a + k * (b - a)) for k in (0.0, 0.3, 0.7))]
+            except Exception:                            # an edge without a curve, as at the tip of a cone
+                out += [(0.0, 0.0, 0.0)] * 3
+        return np.array(out)
+    P, Q = points(before), points(after)
+    if len(P) < 3 or P.shape != Q.shape:
+        return None
+    good = np.abs(P).sum(1) + np.abs(Q).sum(1) > 0
+    P, Q = P[good], Q[good]
+    p, q = P.mean(0), Q.mean(0)
+    U, _, Vt = np.linalg.svd((P - p).T @ (Q - q))
+    R = Vt.T @ np.diag([1, 1, np.sign(np.linalg.det(Vt.T @ U.T))]) @ U.T
+    t = q - R @ p
+    return (R, t) if np.abs(P @ R.T + t - Q).max() < 1e-3 else None

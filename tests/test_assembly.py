@@ -7,8 +7,9 @@ from conftest import ROOT
 from solids import box, cut, cyl, fuse, mirrored, moved, prism, save_step, tilted, words
 
 from mechdraw import explode, raster
-from mechdraw.assembly_sheet import AsmSheets
+from mechdraw.assembly_sheet import AsmSheets, survey_all
 from mechdraw.loader import LoadError, _motion, bbox, load_step
+from mechdraw.mates import find_seats
 from mechdraw.pipeline import inspect
 from mechdraw.qa import check_set
 from mechdraw.standards import Options
@@ -121,3 +122,16 @@ def test_a_round_flange_gives_its_bolt_circle(tmp_path):
     save_step(tmp_path / "bolted.step", flange, cyl(40, 30, (0, 0, 10)), *[cyl(8, 14, (x, y, 0)) for x, y in at])
     text = words(AsmSheets(load_step(tmp_path / "bolted.step"), Options(up_axis="z")).ga_sheet("A3", 1, 2), "dim")
     assert not any("Ø8" in t for t in text)                                        # every hole is taken
+
+
+def test_contacts_are_faces_that_really_touch(tmp_path):
+    """On a plate: a block, a second one just above it, a ring, and a disc level with the ring that passes through its hole."""
+    save_step(tmp_path / "touch.step", box(100, 60, 10), box(20, 20, 15, (5, 5, 10)), box(20, 20, 16, (5, 35, 10.1)),
+              cut(cyl(40, 8, (70, 30, 10)), cyl(30, 8, (70, 30, 10))), cyl(29, 12, (70, 30, 18)))
+    a = load_step(tmp_path / "touch.step")
+    heights = {10: "plate", 15: "block", 16: "above", 8: "ring", 12: "disc"}
+    for p in a.parts:
+        p.name, p.kind, p.category = heights[round(bbox(p.shape)[5] - bbox(p.shape)[2])], "make", "part"
+    name = {p.id: p.name for p in a.parts}
+    seats = find_seats(a, survey_all(a))
+    assert {name[k]: sorted({partner for *_, partner in v}) for k, v in seats.items()} == {"plate": ["block", "ring"], "block": ["plate"], "ring": ["plate"]}
