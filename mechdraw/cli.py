@@ -1,4 +1,4 @@
-"""Command line: inspect, draw, check, look, brief, suggest, approve, serve."""
+"""Command line: inspect, draw, check, look, brief, suggest, approve, review, serve."""
 from __future__ import annotations
 
 import argparse
@@ -75,6 +75,40 @@ def _approve(a):
     return 0
 
 
+def _review(a):
+    from pathlib import Path
+    from . import approval
+    from .ai.agents import Review
+    from .ai.providers import AIError, connect
+    from .jobs import end_children_with_me
+    end_children_with_me()
+    say = lambda f, m: print(f"{f * 100:5.0f}%  {m}", file=sys.stderr, flush=True)
+    try:
+        ai = connect(a.provider, a.model, base_url=a.base_url)
+        if not ai.model:
+            print("Choose one with --model:\n  " + "\n  ".join(ai.models()))
+            return 2
+        if not (Path(a.out) / "manifest.json").is_file():
+            from .pipeline import generate
+            opts = json.loads(open(a.config, encoding="utf-8").read()) if a.config else {}
+            generate(a.step, a.out, opts, a.name, lambda f, m: say(0, m))
+        f, options = _options(a)
+        if not f.is_file():
+            f.write_text(json.dumps(options, indent=2, ensure_ascii=False), encoding="utf-8")
+        review = Review(ai, a.step, a.out, f, a.name, a.note, a.part, say).run()
+    except AIError as e:
+        raise ValueError(str(e)) from None
+    say(1, "Done")
+    print(approval.table(review))
+    if review["problems"]:
+        print("\nLeft out:\n  " + "\n  ".join(review["problems"]))
+    u = review["usage"]
+    print(f"\n{u['requests']} requests, {u['input_tokens']} tokens in, {u['output_tokens']} tokens out."
+          + ("" if u["pictures"] else " This model takes no pictures, so it worked from the feature lists alone.")
+          + "\nNo tolerance is on a drawing yet. Accept what you want: python -m mechdraw approve OUT T1 T2 ...")
+    return 0
+
+
 def main(argv=None):
     for s in (sys.stdout, sys.stderr):              # Windows uses an old code page for pipes and files, without \u2300 or \u21a7
         if hasattr(s, "reconfigure"):
@@ -110,6 +144,16 @@ def main(argv=None):
     p.add_argument("--reject", nargs="+", default=[], metavar="ID")
     p.add_argument("--answer", action="append", default=[], metavar="ID=TEXT", help="answer a question, e.g. --answer Q3=\"STEEL C45\"")
     p.add_argument("-c", "--config", help="options file to change (default: OUT/options.json)")
+    p = sub.add_parser("review", help="let an AI model look at a set and suggest views and tolerances. The key comes from the environment")
+    p.add_argument("step")
+    p.add_argument("-o", "--out", required=True, help="folder with the drawings. They are made first when it is empty")
+    p.add_argument("-c", "--config", help="options file. New views are written into it (default: OUT/options.json)")
+    p.add_argument("--provider", default="claude", help="claude (ANTHROPIC_API_KEY), openai (OPENAI_API_KEY), gemini (GEMINI_API_KEY), ollama, other (MECHDRAW_AI_KEY)")
+    p.add_argument("--model", default="", help="name of the model. Without it, claude uses its default and the others list what there is")
+    p.add_argument("--base-url", default="", help="address of the service, for ollama and other")
+    p.add_argument("--note", default="", help="what the model should know: load, speed, how the parts are made")
+    p.add_argument("--part", action="append", default=[], metavar="PART_ID", help="review only this part. Can be repeated")
+    p.add_argument("--name", default="", help="assembly title")
     p = sub.add_parser("serve", help="start the web interface")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
@@ -136,9 +180,9 @@ def main(argv=None):
         except (ValueError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
-    if a.cmd in ("brief", "suggest", "approve"):
+    if a.cmd in ("brief", "suggest", "approve", "review"):
         try:
-            return {"brief": _brief, "suggest": _suggest, "approve": _approve}[a.cmd](a)
+            return {"brief": _brief, "suggest": _suggest, "approve": _approve, "review": _review}[a.cmd](a)
         except (ValueError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2

@@ -15,3 +15,6 @@ fonttools>=4.50
 fastapi>=0.115
 uvicorn>=0.30
 python-multipart>=0.0.18
+# AI review (optional to use, see docs/AI_REVIEW.md): Claude, and everything that speaks the format of OpenAI
+anthropic>=2.25,<3
+openai>=3.76,<4
