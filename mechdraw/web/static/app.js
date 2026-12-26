@@ -1,4 +1,5 @@
 // Mechdraw front end. Plain modules, no build step. The server owns all choices (GET /api/meta).
+import { createReview } from './review.js';
 const $ = s => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
   const n = document.createElement(tag);
@@ -9,10 +10,10 @@ const el = (tag, props = {}, ...kids) => {
     else if (k in n) n[k] = v;
     else n.setAttribute(k, v);
   }
-  n.append(...kids.filter(k => k != null));
+  n.append(...kids.filter(k => k != null && k !== false && k !== ''));
   return n;
 };
-const S = { meta: null, job: null, opts: {}, parts: {}, viewer: null, page: 0, touched: new Set() };
+const S = { meta: null, job: null, opts: {}, parts: {}, viewer: null, page: 0, touched: new Set(), tab: 'checks' };
 const KEEP = ['company', 'drawn_by', 'checked_by', 'approved_by', 'standard', 'projection', 'units', 'sheet'];      // remembered between visits
 
 // ------------------------------------------------------------------ server
@@ -33,7 +34,7 @@ const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) {
 // ----------------------------------------------------------------- screens
 function show(name) {
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== name;
-  const step = { upload: 0, setup: 1, sheets: 2, work: S.job?.state === 'drawing' || S.job?.model ? 2 : 0 }[name];
+  const step = { upload: 0, setup: 1, sheets: 2, work: S.job?.model ? 2 : 0 }[name];
   document.querySelectorAll('.steps li').forEach((li, i) => {
     li.classList.toggle('on', i === step); li.classList.toggle('past', i < step);
     if (i === step) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
@@ -48,7 +49,7 @@ function show(name) {
     },
   }[name]?.() || []);
 }
-function home() { location.hash = ''; S.job = null; S.parts = {}; $('#file').value = ''; show('upload'); }
+function home() { location.hash = ''; S.job = null; S.page = 0; S.parts = {}; $('#file').value = ''; show('upload'); }
 const file = (path, dl) => `api/jobs/${S.job.id}/files/${path.split('/').map(encodeURIComponent).join('/')}?v=${Math.round((S.job.result?.stamp || 0))}${dl ? '&download=true' : ''}`;
 
 async function follow() {
@@ -60,9 +61,9 @@ async function follow() {
   if (S.job?.id !== id) return;
   const before = S.job.state;
   S.job = j;
-  if (['queued', 'reading', 'drawing'].includes(j.state)) {
+  if (['queued', 'reading', 'drawing', 'reviewing'].includes(j.state)) {
     show('work');
-    $('#work-title').textContent = j.state === 'queued' ? 'In the queue' : j.model ? 'Drawing the set' : 'Reading the assembly';
+    $('#work-title').textContent = j.state === 'queued' ? 'In the queue' : j.state === 'reviewing' ? 'The AI model is reviewing the set' : j.model ? 'Drawing the set' : 'Reading the assembly';
     $('#work-msg').textContent = j.message || '';
     $('#rule-fill').style.width = `${Math.round(j.progress * 100)}%`;
     $('#rule').setAttribute('aria-valuenow', Math.round(j.progress * 100));
@@ -70,7 +71,12 @@ async function follow() {
   } else if (j.state === 'failed') {
     toast(j.error || 'Something went wrong');
     j.model ? openSetup() : home();
-  } else if (j.state === 'done' && before !== 'setup') openSheets();
+  } else if (j.state === 'done') {
+    S.ready = null;                                  // the review may have changed the options
+    if (j.error) toast(j.error);
+    if (before === 'reviewing' && !j.error) { S.tab = 'review'; Review.reset(); }
+    openSheets();
+  }
   else { if (j.error) toast(j.error); openSetup(); }
 }
 async function begin(job) { S.job = job; S.parts = {}; location.hash = 'job=' + job.id; await follow(); }
@@ -117,7 +123,9 @@ const FORM = [
     { k: 'datums', t: 'check', label: 'Datum symbols A, B, C' },
     { k: 'hole_tables', t: 'check', label: 'Hole table when a face has many holes' },
     { k: 'decimals', t: 'select', num: true, label: 'Decimals', of: [[0, '0'], [1, '1'], [2, '2'], [3, '3'], [4, '4']] },
-    { t: 'note', text: 'Tolerances are left out for now. The title block says so on every sheet.' },
+    { k: 'general_tolerance', t: 'select', label: 'General tolerance, for sizes without one of their own', of: () => [['', 'Not given'], ['f', 'ISO 2768-f, fine'], ['m', 'ISO 2768-m, medium'], ['c', 'ISO 2768-c, coarse'], ['v', 'ISO 2768-v, very coarse'],
+      ...(['', 'f', 'm', 'c', 'v'].includes(S.opts.general_tolerance) ? [] : [[S.opts.general_tolerance, S.opts.general_tolerance]])] },
+    { t: 'note', text: 'Tolerances for single sizes: draw the set, then open the AI review next to the sheets. Only what you accept is printed.' },
   ]],
   ['Title block', true, [
     { k: 'company', t: 'text', label: 'Company' }, { k: 'project', t: 'text', label: 'Project' },
@@ -254,6 +262,14 @@ const generate = guard(async () => {
 });
 
 // ---------------------------------------------------------------- drawings
+const Review = createReview({ S, el, api, toast, guard, follow, go: i => go(i), setBadge: n => { $('#badge').hidden = !n; $('#badge').textContent = n; $('#badge').title = `${n} open`; } });
+function tab(name) {
+  S.tab = name;
+  for (const t of ['checks', 'review']) { $('#' + t).hidden = t !== name; $('#tab-' + t).setAttribute('aria-selected', String(t === name)); }
+  $('#sheets').classList.toggle('wide', name === 'review');
+  Review.draw();
+  fit();
+}
 const V = { s: 1, x: 0, y: 0, w: 1, h: 1 };
 const sheet = () => S.job.result.sheets[S.page];
 const label = s => s.kind === 'assembly' ? 'ASSEMBLY' : s.kind === 'exploded' ? 'EXPLODED' + (s.title.includes(', ') ? ': ' + s.title.split(', ').slice(1).join(', ') : ' VIEW') : s.title;
@@ -269,6 +285,7 @@ function openSheets() {
       el('span', { title: s.title }, el('b', {}, s.number), el('em', {}, label(s))), e ? el('i', { class: 'dot bad', title: `${e} error(s)` }) : el('i', { class: 'dot ok', title: 'No errors' }));
   }));
   go(Math.min(S.page, r.sheets.length - 1));
+  tab(S.tab);
 }
 function go(i) {
   const r = S.job.result;
@@ -282,6 +299,8 @@ function go(i) {
   $('#pos').textContent = `${s.page} of ${r.sheets.length}`;
   $('#files').replaceChildren(...['pdf', 'dxf', 'svg', 'png'].filter(k => s.files[k]).map(k => el('a', { href: file(s.files[k], true), title: `Download this sheet as ${k.toUpperCase()}` }, k.toUpperCase())));
   checks();
+  Review.turned();
+  Review.draw();
 }
 function checks() {
   const r = S.job.result, s = sheet(), sum = r.summary;
@@ -335,6 +354,7 @@ function wire() {
     const v = $('#bulk-mat').value.trim();
     for (const p of S.job.model.parts) if (kindOf(p) === 'make') { partOpt(p).material = v; document.querySelector(`#r-${p.id} [data-k=material]`).value = v; }
   });
+  for (const t of ['checks', 'review']) $('#tab-' + t).addEventListener('click', () => tab(t));
   $('#prev').addEventListener('click', () => go(S.page - 1)); $('#next').addEventListener('click', () => go(S.page + 1));
   $('#zin').addEventListener('click', () => zoom(1.4)); $('#zout').addEventListener('click', () => zoom(1 / 1.4)); $('#fit').addEventListener('click', fit);
   const v = $('#view'), fingers = new Map();

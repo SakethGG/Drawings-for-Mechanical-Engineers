@@ -98,3 +98,4 @@ These are environment variables.
 | `MECHDRAW_JOBS` | `1` | Jobs that run at the same time. Each one already uses several cores |
 | `MECHDRAW_READ_SECONDS` | `600` | Time limit for reading a file |
 | `MECHDRAW_DRAW_SECONDS` | `3600` | Time limit for drawing a set |
+| `MECHDRAW_REVIEW_SECONDS` | `7200` | Time limit for an AI review |

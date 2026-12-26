@@ -100,7 +100,11 @@
         <span id="files"></span>
       </div>
     </div>
-    <aside class="checks" id="checks" aria-label="Automatic checks"></aside>
+    <aside class="side">
+      <div class="side-tabs" role="tablist"><button role="tab" id="tab-checks" aria-controls="checks">Checks</button><button role="tab" id="tab-review" aria-controls="review">AI review <i id="badge" hidden></i></button></div>
+      <div class="checks" id="checks" role="tabpanel" aria-labelledby="tab-checks"></div>
+      <div class="checks" id="review" role="tabpanel" aria-labelledby="tab-review" hidden></div>
+    </aside>
   </section>
 </main>
 
