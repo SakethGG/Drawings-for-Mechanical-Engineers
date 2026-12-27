@@ -283,6 +283,7 @@ def status(jid: str):
     for key, f in (("model", d / "parts.json"), ("result", d / "out" / "manifest.json"), ("options", d / "options.json")):
         if f.exists() and not (key == "result" and j["state"] != "done"):
             j[key] = json.loads(f.read_text(encoding="utf-8"))
+    j["outdated"] = "result" in j and approval.outdated(j["result"])
     if "result" in j and (d / "out" / approval.FILE).is_file():
         j["review"] = shown(approval.load(d / "out"), j["result"])
     return j
@@ -367,12 +368,21 @@ async def body_of(request, **fields):
     return {k: b.get(k, "").strip() for k in fields} | dict(provider=b["provider"], remember=b.get("remember") is True)
 
 
+def drawn(d):
+    """The manifest of a set that can be reviewed."""
+    if not (d / "out" / "manifest.json").is_file():
+        raise HTTPException(409, "Draw the set first")
+    try:
+        return approval.manifest(d / "out")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
 def finished(jid):
     d = folder(jid)
     if jid in RUNNING:
         raise HTTPException(409, "This job is still running")
-    if not (d / "out" / "manifest.json").is_file():
-        raise HTTPException(409, "Draw the set first")
+    drawn(d)
     return d
 
 
@@ -381,16 +391,14 @@ def ai_ways(jid: str):
     """The two ways to a review: a provider with a key, or a tool of the person's own that runs in this folder."""
     from ..ai.agents import requests_needed
     d = folder(jid)
-    if not (d / "out" / "manifest.json").is_file():
-        raise HTTPException(409, "Draw the set first")
-    have = keys.known()
+    man, have = drawn(d), keys.known()
     at = lambda name: (d / name).relative_to(ROOT).as_posix() if d.is_relative_to(ROOT) else (d / name).as_posix()
     task = (f"Review a set of drawings with the skill in .claude/skills/cad-drawings/SKILL.md, section Review for approval. The drawings are in {at('out')}, the model is "
             f"{at('input.step')} and the options are {at('options.json')}. Work out which views, which tolerances and which decisions of a person each part needs, and file "
             f"everything with mechdraw suggest {at('out')} FILE. Do not draw into {at('out')} and do not approve anything. I decide on the web page.")
     quote = (lambda t: f'"{t}"') if sys.platform == "win32" else shlex.quote
     return dict(providers=[dict(id=k, name=p["name"], keys=p["keys"], model=p["model"], base_url=p["base_url"], own_address=k in OWN_ADDRESS, key=have.get(k, "")) for k, p in PROVIDERS.items()],
-                requests=requests_needed(approval.manifest(d / "out")), task=task,
+                requests=requests_needed(man), task=task,
                 commands=[dict(name=n, text=f"cd {quote(str(ROOT))}\n{c} {quote(task)}") for n, c in (("Claude Code", "claude"), ("Codex", "codex"))])
 
 

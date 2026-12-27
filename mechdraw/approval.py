@@ -29,7 +29,16 @@ def manifest(out):
     f = Path(out) / "manifest.json"
     if not f.is_file():
         raise ValueError(f"No finished drawing set in {out}. Draw it first")
-    return json.loads(f.read_text(encoding="utf-8"))
+    man = json.loads(f.read_text(encoding="utf-8"))
+    if outdated(man):
+        raise ValueError("This set was drawn by an older version of Mechdraw, which did not save what a review needs. Draw it again first")
+    return man
+
+
+def outdated(man):
+    """Whether a set comes from a version that did not save its features and tolerances yet. Its drawings can still be used."""
+    return "general_tolerance" not in man["options"] or any(k not in s for s in man["sheets"] if s.get("part") for k in ("features", "tolerances", "no_size", "plan")) \
+        or any(k not in p for p in man["parts"] for k in ("category", "size", "finish"))
 
 
 def choices(man):

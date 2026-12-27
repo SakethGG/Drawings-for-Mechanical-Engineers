@@ -73,6 +73,12 @@ export function createReview({ S, el, api, toast, guard, follow, go, setBadge })
       tabs, ...(P.mode === 'key' ? withKey() : withTool()), review() && el('button', { class: 'link', type: 'button', onclick: () => { P.again = false; draw(); } }, 'Back to the suggestions'));
   }
 
+  // A set from before the review has no list of features. Its own options draw it again.
+  const again = guard(async () => { S.job = await api(`jobs/${S.job.id}/draw`, json(S.job.options || {})); P.ways_of = null; await follow(); });
+  const old = () => el('div', { class: 'ask' }, el('h3', {}, 'Draw this set again first'),
+    el('p', {}, 'It was drawn by an older version of Mechdraw, which did not save what a review needs. Drawing it again keeps your options. The new sheets replace the old ones and can look different.'),
+    el('button', { class: 'btn main', type: 'button', onclick: again }, 'Draw it again'));
+
   // ------------------------------------------------------------ deciding
   const decide = guard(async change => {
     S.job.review = await api(`jobs/${S.job.id}/decide`, json(change));
@@ -137,7 +143,8 @@ export function createReview({ S, el, api, toast, guard, follow, go, setBadge })
     const r = review(), box = root(), top = box.scrollTop;
     setBadge(r ? open_(r) : 0);
     if (S.tab !== 'review') return;
-    if (r && !P.again) box.replaceChildren(...list(r));
+    if (S.job.outdated) box.replaceChildren(old());
+    else if (r && !P.again) box.replaceChildren(...list(r));
     else if (P.ways_of === S.job.id) box.replaceChildren(intro());
     else {
       box.replaceChildren(el('p', { class: 'hint' }, 'One moment'));

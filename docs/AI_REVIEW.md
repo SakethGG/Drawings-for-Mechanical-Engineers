@@ -26,6 +26,8 @@ The model should be able to read pictures. One that cannot works from the lists 
 **With your own AI tool.** Copy the command for Claude Code or Codex into a terminal, or the text into any other agent that can run commands. It uses the
 subscription or key of that tool. Keep the page open: what the tool finds appears there.
 
+A set that was drawn before Mechdraw had this review lacks the data for it. The tab says so and offers to draw the set again with the same options.
+
 Then go through the list, part by part. Each suggestion says what, where, why, and what it leads to. "Draw with my decisions" prints what you have accepted.
 
 ## On the command line

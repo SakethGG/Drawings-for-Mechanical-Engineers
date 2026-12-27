@@ -218,6 +218,34 @@ def test_a_key_can_only_be_used_at_home(web, job, fake):
     assert not fake.calls
 
 
+def test_a_set_from_an_older_version_is_drawn_again_first(web, job, out, tmp_path, fake):
+    f = web.app_module.DATA / job["id"] / "out" / "manifest.json"
+    new = f.read_text(encoding="utf-8")
+    old = json.loads(new)                                 # as version 1.1.0 wrote it before there was a review
+    old["options"].pop("general_tolerance")
+    for s in old["sheets"]:
+        s.pop("features", None), s.pop("tolerances", None)
+    for p in old["parts"]:
+        p.pop("category"), p.pop("size"), p.pop("finish")
+    for g in (f, out / "manifest.json"):
+        g.write_text(json.dumps(old), encoding="utf-8")
+    try:
+        j = web.get(f"/api/jobs/{job['id']}").json()
+        assert j["outdated"] and j["state"] == "done" and j["result"]["sheets"]                       # the drawings can still be used
+        for r in (web.get(f"/api/jobs/{job['id']}/ai", headers=LOCAL),
+                  web.post(f"/api/jobs/{job['id']}/review", headers=LOCAL, json=dict(provider="other", model="model-a", base_url=fake.url + "/v1")),
+                  web.post(f"/api/jobs/{job['id']}/decide", json={}), web.post(f"/api/jobs/{job['id']}/apply")):
+            assert r.status_code == 409 and "older version" in r.json()["detail"] and "Draw it again" in r.json()["detail"]
+    finally:
+        f.write_text(new, encoding="utf-8")
+    assert not fake.calls and not web.get(f"/api/jobs/{job['id']}").json()["outdated"] and Options.from_dict(old["options"])
+    for call in (lambda: approval.brief(out), lambda: approval.brief(out, "P001"), lambda: approval.suggest(out, {"parts": {}})):
+        with pytest.raises(ValueError, match="older version"):
+            call()
+    b = subprocess.run([sys.executable, "-m", "mechdraw", "brief", str(out)], cwd=ROOT, capture_output=True, encoding="utf-8")
+    assert b.returncode == 2 and "older version" in b.stderr and "Traceback" not in b.stderr
+
+
 def test_the_review_from_the_page(web, job, fake):
     url, jid, d = fake.url + "/v1", job["id"], web.app_module.DATA / job["id"]
     ways = web.get(f"/api/jobs/{jid}/ai", headers=LOCAL).json()
