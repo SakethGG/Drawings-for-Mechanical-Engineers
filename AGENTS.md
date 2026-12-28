@@ -29,11 +29,12 @@ the same `.venv` and open the web page. If `.venv` is there already, use it. No 
 | --- | --- |
 | `python -m mechdraw inspect FILE.step` | JSON list of parts: id, name, quantity, make or buy, size. Always run this first |
 | `python -m mechdraw draw FILE.step -o OUT -c options.json` | Draw the whole set |
-| `python -m mechdraw draw … --only P003` | Redraw one detail sheet while you tune its plan. Use a separate `-o` folder: it holds only that sheet |
+| `python -m mechdraw draw … --only P003` | Redraw one detail sheet while you tune its plan. Use a separate `-o` folder: it holds only that sheet. With `--keep` it is replaced in a finished set, and the others stay |
 | `python -m mechdraw check OUT` | Print the check report again |
 | `python -m mechdraw look OUT 4 --zone B2-D5` | Save a zoomed picture of part of a sheet, so that you can read it |
 | `python -m mechdraw rebuild FILE.step -o OUT` | Proof of the detail sheets: a reader who sees only a sheet builds the part again, and the result is compared with the model. See [`docs/REBUILD.md`](docs/REBUILD.md) |
 | `python -m mechdraw try FOLDER` | For that reader: build `recipe.json` and draw it |
+| `python -m mechdraw edit OUT` | What a person has changed by hand on the web page. See [`docs/EDITING.md`](docs/EDITING.md) |
 | `python -m mechdraw brief OUT [P003]` | What you need to know to choose views and tolerances: parts, features with their ids, neighbours, choices |
 | `python -m mechdraw suggest OUT FILE` | File your suggestions. They are checked and wait for the person. Nothing is printed by this |
 | `python -m mechdraw approve OUT T1 T4=k5 -c options.json` | Write what **the person** has accepted into the options. Without ids: show the list |
@@ -46,6 +47,7 @@ Exit codes of `draw`: `0` clean, `1` drawn but with errors to fix, `2` could not
 
 1. **Geometry comes from the solid model.** Never type a size that you read from a picture, and never edit an SVG,
    DXF or PDF by hand. If a value is wrong, the plan or the code is wrong.
+   `edits.json` in an output folder belongs to the person: it holds what they changed on the page. Leave it alone, unless they ask you for that very change.
 2. **No invented facts.** Material, finish, thread class, tolerance and treatment come from the person or from the
    CAD file. If you do not know, leave the field empty and tell the person. The checker lists what is missing.
 3. **A tolerance is printed only after the person has accepted it.** Suggest fits, limits, frames and roughness with a reason (`suggest`), and let the

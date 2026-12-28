@@ -127,5 +127,7 @@ spread out, a detail, `"dimension_style": "ordinate"` in the main options.
 
 ## What you cannot override
 
-The text of a callout, and the place of a single dimension on the sheet. Both follow from the recognised features and from
+The text of a callout, and the place of a single dimension on the sheet. In the plan, both follow from the recognised features and from
 the rules in [`DRAFTING_RULES.md`](DRAFTING_RULES.md). If a callout is wrong, the recognition is wrong: correct it there.
+
+A person can change both by hand on the web page, for this one sheet: see [`EDITING.md`](EDITING.md). What was changed there is kept when the plan changes.

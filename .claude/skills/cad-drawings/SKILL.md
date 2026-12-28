@@ -19,6 +19,7 @@ On this machine `python` below means `.venv/bin/python` (Windows: `.venv\Scripts
 4. Look at **every** page: `python -m mechdraw look OUT 3`, then open the PNG. Zoom with `--zone A1-C4` until you can read the numbers.
 5. Judge each sheet with [`docs/REVIEW_CHECKLIST.md`](../../../docs/REVIEW_CHECKLIST.md). To change views, section, datums, scale or a single dimension, set
    `parts.<id>.plan` ([`docs/PLAN_OVERRIDES.md`](../../../docs/PLAN_OVERRIDES.md)) and try it with `--only <id>` in a scratch folder. Never edit a drawing file.
+   `python -m mechdraw edit OUT` shows what the person has changed by hand. Keep it: draw into the same folder, so that these changes are put back.
 6. Repeat until `python -m mechdraw check OUT` reports 0 errors and you can explain each warning.
 7. Do the "Rebuild test" below for the detail sheets.
 8. Do "Review for approval" below, if the person wants tolerances.

@@ -18,11 +18,12 @@ PartPlan (part_sheet.py)          AsmSheets (assembly_sheet.py)
    ▼                                    ▼
 Dims (part_sheet.py): features become dimensions, notes and hole tables
    ▼
-View (view.py): places dimension lines, leaders, tags, datums without collisions
+View (view.py): places dimension lines, leaders, tags, datums without collisions; marks.py draws each one from its numbers
    ▼
 layout.py, frame.py: views, tables, notes and title block on a sheet
    ▼
 Sheet (canvas.py): a list of lines, arcs, polygons, texts and pictures in millimetres on paper
+   │  edit.py          lays over it what a person has changed by hand
    │  qa.py            checks the finished sheet and the whole set
    ▼
 backends.py: SVG, PDF, DXF, PNG
@@ -49,6 +50,7 @@ and the tests all call it.
 | `tilt.py` | Finds portions of a part that are inclined to the rest and describes them in a frame of their own, for auxiliary views |
 | `assembly_sheet.py` | General arrangement, exploded sheets, parts list |
 | `view.py` | One view with everything written on it. Collision handling is here |
+| `marks.py` | Every kind of mark (size, note, balloon, datum, tag …): `DRAW` makes its lines and texts from plain numbers, `MOVE` changes these numbers when it is dragged |
 | `layout.py` | Projection grid, centring, search for free places |
 | `frame.py` | Border, zones, title block, tables, notes |
 | `canvas.py` | Drawing primitives, text widths, `Sheet` |
@@ -58,14 +60,16 @@ and the tests all call it.
 | `limits.py` | Tables of ISO 286, ISO 2768 and ISO 492 |
 | `tolerances.py` | Accepted tolerances: names of features, texts, and `Tolerances`, which hands each one to the text that carries the size |
 | `approval.py` | From suggestion to option: `brief`, `suggest`, `decide`, `apply`. The list lives in `review.json` next to the drawings |
+| `edit.py` | Changes by hand: the stored sheets (`base`), the list of changes (`check`, `load`, `save`), `places` to which a new size can go, `apply` |
 | `ai/providers.py` | One question to any AI model, with a schema for the answer. Claude through Anthropic's package, all others through OpenAI's |
 | `ai/agents.py` | The four agents of a review and the order in which they work |
 | `rebuild.py` | The rebuild test: numbers printed on a sheet, steps written with them, the solid they give, and its comparison with the model. The results live in `rebuild.json` next to the drawings |
 | `ai/rebuilder.py` | An AI model as the reader of that test |
 | `jobs.py` | `run_many`: runs kernel calls in child processes with a time limit. `Workers`: processes that draw whole sheets |
 | `web/app.py`, `web/worker.py` | FastAPI server and the process that reads an upload |
+| `web/editor.py` | What the editor on the page asks for: a sheet as separate pieces, and the same after a change that is only tried |
 | `web/keys.py` | API keys of the person who runs the server |
-| `web/static/` | The page. Plain JavaScript modules, three.js for the 3D view, no build step. `review.js` is the AI review, `rebuild.js` the rebuild test, `service.js` the choice of a service or tool for both |
+| `web/static/` | The page. Plain JavaScript modules, three.js for the 3D view, no build step. `edit.js` is the editor, `review.js` the AI review, `rebuild.js` the rebuild test, `service.js` the choice of a service or tool for both |
 
 ## Things worth knowing
 
@@ -91,6 +95,14 @@ and the tests all call it.
   for rounds in the note and marks the others. `features.fillet_runs` counts the places.
 - **Labels are placed by cost.** Leaders, tags, datums and balloons try many positions, and the cheapest one without a
   collision wins. When nothing works, the item goes into `view.dropped`, and the checker reports it.
+- **A mark is numbers first.** `View.put(kind, name, **q)` draws a mark from plain numbers `q` with `marks.DRAW[kind]` and keeps them as an item of the sheet. Every
+  primitive knows its item (`of`). So a mark can be moved or reworded later without the model: change `q`, draw it again. Never add lines to a view for a
+  mark that a person should be able to move; give it a kind in `marks.py`.
+- **Names of marks last.** `front/dim:x:-50:50` is made of the view and of places on the part, never of a position on the paper or a running number. Changes by hand are
+  tied to it, so a new kind of mark needs a name that stays the same at another scale.
+- **Two layers.** `sheets.json.gz` holds the sheets as they were generated, `edits.json` what a person has changed. `pipeline.publish` lays one over the other,
+  checks, and writes the files. `pipeline.rewrite` does it again without the model and writes only the sheets that differ. While it writes, a file named
+  `unfinished` lies in the folder: if it is still there at the next start, all sheets are written.
 - **The kernel can crash.** OCC can hang or end the process on bad geometry. `jobs.run_many` runs each call in a child process
   and returns a faceted fallback or an error. OCC's own parallel meshing deadlocks after a fork, so it stays off.
 - **Two ways to start a child.** Linux forks one for every call. Windows and macOS cannot do that, so there a few helper
@@ -117,6 +129,8 @@ not dimensioned twice, dimension it in a new `Dims._tslots`, and add a test with
 **A new geometric tolerance**: one line in `tolerances.GEOMETRIC` and its sign in `canvas._strokes`. The lists for the models follow.
 
 **Another AI service**: if it understands the format of OpenAI, one line in `providers.PROVIDERS`. Otherwise a subclass of `Client` with `_send` and `models`.
+
+**A new kind of mark**: a function in `marks.DRAW` and one in `marks.MOVE`, `put` it in `view.py`, say in `edit.MAY` what a person may do with it, and add a case to `tests/test_edit.py`.
 
 **A new check**: add it in `qa.check_sheet`, give it a rule name, write the rule into `DRAFTING_RULES.md`, and add a test that
 breaks it on purpose.
