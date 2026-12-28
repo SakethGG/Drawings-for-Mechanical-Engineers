@@ -493,6 +493,10 @@ class View:
                     self.add_line(*put(b, y), *put(b + tail, y))
                 if not inside and not asme:
                     self.add_line(*put(c - run / 2 - 1 if low else b + tail, y), *put(a - tail if low else c + run / 2 + 1, y))
+                elif not inside:                         # a number that has stepped over another line stays tied to its arrow
+                    p, q = (c + run / 2 + 1, a - tail) if low else (b + tail, c - run / 2 - 1)
+                    if q - p > 0.5:
+                        self.add_line(*put(p, y), *put(q, y))
                 g = 0.9
                 if hor:
                     self.add_text(c, y - h / 2 if asme else y + g, d["t"])

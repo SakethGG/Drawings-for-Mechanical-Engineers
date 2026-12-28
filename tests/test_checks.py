@@ -145,6 +145,20 @@ def test_an_arrow_meets_the_part_of_a_circle_that_is_drawn():
     assert 100 < math.degrees(math.atan2(tip[1] - 30, tip[0] - 85)) % 360 < 260
 
 
+def test_a_number_that_steps_over_a_line_stays_tied_to_its_arrow():
+    """ASME, level numbers: the 6 does not fit between its arrows, and an extension line of the 20 runs where it would stand next to them."""
+    corners = [(0, 0), (60, 0), (60, 40), (0, 40), (0, 0)]
+    view = View("front", Projection(visible=[Curve("line", [a, b]) for a, b in zip(corners, corners[1:])]), 1.0, Options.from_dict({"standard": "ASME"}))
+    for a, b in ((24, 30), (17, 37), (0, 40)):
+        view.dim("left", a, b, 0, 0, b - a)
+    prims = view.finish().prims
+    six = next(p for p in prims if isinstance(p, Text) and p.s == "6")
+    lines = [sorted((p.y1, p.y2)) for p in prims if isinstance(p, Line) and p.layer == "DIM" and p.x1 == p.x2 == pytest.approx(six.x)]
+    assert not any(six.y - 0.5 < y < six.y + six.h + 0.5 for y in (17, 37))
+    gap = min(min(abs(lo - six.y - six.h), abs(six.y - hi)) for lo, hi in lines)
+    assert gap < 1.5 and not any(lo < six.y + six.h and hi > six.y for lo, hi in lines)
+
+
 def test_a_leader_keeps_off_the_arrows_of_a_cutting_plane():
     round_part = Projection(visible=[Curve("arc", c=(0, 0), r=20)])
     view = View("left", round_part, 1.0, Options())
