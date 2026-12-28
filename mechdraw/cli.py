@@ -156,6 +156,34 @@ def _review(a):
     return 0
 
 
+def _report(man, out):
+    s = man["summary"]
+    print(f"{s['sheets']} sheets in {out}: {s['errors']} errors, {s['warnings']} warnings")
+    for f in man["qa"]:
+        print(f"  {f['level']:7} {f['sheet']:10} {f['rule']}: {f['message']}")
+    return 1 if s["errors"] else 0
+
+
+def _edit(a):
+    from pathlib import Path
+    from . import edit
+    if not a.changes and not a.config:
+        for k, c in edit.load(a.out)["sheets"].items():
+            print(f"{k}: {len(c.get('changes') or {})} changed, {len(c.get('added') or [])} added")
+            for i, v in (c.get("changes") or {}).items():
+                print(f"  {i}: {json.dumps(v, ensure_ascii=False)}")
+            for v in c.get("added") or []:
+                print(f"  new: {json.dumps(v, ensure_ascii=False)}")
+        return 0
+    from .pipeline import rewrite
+    if not (Path(a.out) / "manifest.json").is_file():
+        raise ValueError(f"No finished drawing set in {a.out}. Draw it first")
+    read = lambda f: json.loads(Path(f).read_text(encoding="utf-8"))
+    opts = read(a.config) if a.config else read(Path(a.out) / "manifest.json")["options"]
+    man = rewrite(a.out, opts, read(a.changes) if a.changes else None, lambda f, m: print(f"{f * 100:5.0f}%  {m}", file=sys.stderr))
+    return _report(man, a.out)
+
+
 def main(argv=None):
     for s in (sys.stdout, sys.stderr):              # Windows uses an old code page for pipes and files, without \u2300 or \u21a7
         if hasattr(s, "reconfigure"):
@@ -170,6 +198,7 @@ def main(argv=None):
     p.add_argument("-c", "--config", help="JSON file with options (see docs/OPTIONS.md)")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="override one option, e.g. --set sheet=A2")
     p.add_argument("--only", action="append", metavar="PART_ID", help="draw only these detail sheets, e.g. --only P003")
+    p.add_argument("--keep", action="store_true", help="with --only: put the new sheets into the finished set in the output folder and leave all others as they are")
     p.add_argument("--name", default="", help="assembly title")
     p = sub.add_parser("check", help="print the check results of a finished set; exit code 1 on errors")
     p.add_argument("out")
@@ -178,6 +207,10 @@ def main(argv=None):
     p.add_argument("sheet", help="page number, drawing number or part id")
     p.add_argument("--zone", default="", help="zoom to a zone of the border grid: C4 or B2-D5")
     p.add_argument("--to", default="", help="PNG file to write (default: OUT/look/)")
+    p = sub.add_parser("edit", help="show what a person has changed by hand in a finished set, or write the set again with a list of changes (see docs/EDITING.md)")
+    p.add_argument("out")
+    p.add_argument("--changes", metavar="FILE", help="edits.json with the changes that the set shall have from now on")
+    p.add_argument("-c", "--config", help="options file, when texts in the title blocks have changed")
     p = sub.add_parser("rebuild", help="prove the detail sheets: a reader who sees only a sheet builds the part again, and the result is compared with the model (see docs/REBUILD.md)")
     p.add_argument("step")
     p.add_argument("-o", "--out", required=True, help="folder with the drawings")
@@ -244,7 +277,7 @@ def main(argv=None):
         except (ValueError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
-    own = {"brief": _brief, "suggest": _suggest, "approve": _approve, "review": _review, "rebuild": _rebuild, "try": _try}
+    own = {"brief": _brief, "suggest": _suggest, "approve": _approve, "review": _review, "rebuild": _rebuild, "try": _try, "edit": _edit}
     if a.cmd in own:
         try:
             return own[a.cmd](a)
@@ -266,15 +299,13 @@ def main(argv=None):
                 opts[k] = json.loads(v)
             except json.JSONDecodeError:
                 opts[k] = v
-        man = generate(a.step, a.out, opts, a.name, lambda f, m: print(f"{f * 100:5.0f}%  {m}", file=sys.stderr), only=a.only)
+        if a.keep and not a.only:
+            raise ValueError("--keep needs --only: which sheets shall be drawn again?")
+        man = generate(a.step, a.out, opts, a.name, lambda f, m: print(f"{f * 100:5.0f}%  {m}", file=sys.stderr), only=a.only, keep=a.keep)
     except (LoadError, ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    s = man["summary"]
-    print(f"{s['sheets']} sheets in {a.out}: {s['errors']} errors, {s['warnings']} warnings")
-    for f in man["qa"]:
-        print(f"  {f['level']:7} {f['sheet']:10} {f['rule']}: {f['message']}")
-    return 1 if s["errors"] else 0
+    return _report(man, a.out)
 
 
 if __name__ == "__main__":
