@@ -34,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from .. import __version__, approval, edit, rebuild
 from ..ai.providers import OWN_ADDRESS, PROVIDERS, AIError, connect
 from ..standards import ANSI_SERIES, DENSITY, ISO_SERIES, SCALES, SHEETS, Options, scale_text
-from . import keys
+from . import assistant, keys, tools
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]                                   # the folder that holds the mechdraw package
@@ -138,7 +138,7 @@ def kill(p):
 
 async def run(jid, kind, ai=None):
     """kind: read, draw or one of ON_A_SET. ai: the choices for a review or a rebuild, with the key. It goes to the child process only, by its environment.
-    For a single sheet it holds the part."""
+    For a single sheet it holds the part. card: the change from the chat that is carried out by this."""
     d = DATA / jid
     try:
         async with SLOTS:
@@ -166,6 +166,8 @@ async def run(jid, kind, ai=None):
                     err = err or "It stopped. See log.txt in the job folder."
                 elif kind == "sheet":                    # the sheet is there, so its plan holds from now on
                     (d / NEXT).replace(d / "options.json")
+                    if (ai or {}).get("card"):
+                        assistant.mark(d, ai["card"], "accepted")
                 save(d, state="done", progress=1, message="", error=err)         # the drawings are still there
                 return
             else:
@@ -181,6 +183,8 @@ async def run(jid, kind, ai=None):
             if not d.exists() or jid in CANCELLED:
                 return
             if good:
+                if (ai or {}).get("card"):
+                    assistant.mark(d, ai["card"], "accepted")
                 save(d, state=after, progress=1, message="", error="")
             else:
                 save(d, state="failed", error=err or "The geometry kernel could not process this file. See log.txt in the job folder.")
@@ -216,14 +220,14 @@ async def housekeeping():
         for d in DATA.iterdir():
             f = d / "job.json"
             last, hours = (when(d), KEEP_HOURS) if f.exists() else (d.stat().st_mtime, 24)          # without job.json: what is left of a deleted job
-            if JOB_ID.fullmatch(d.name) and d.name not in RUNNING and time.time() - last > hours * 3600:
+            if JOB_ID.fullmatch(d.name) and d.name not in RUNNING and d.name not in assistant.WORKING and time.time() - last > hours * 3600:
                 remove(d)
         await asyncio.sleep(3600)
 
 
 def when(d):
-    """The last change of a job, in seconds since 1970."""
-    return max((f.stat().st_mtime for f in (d / "job.json", d / "out" / "manifest.json") if f.is_file()), default=time.time())
+    """The last change of a job, or the last word about it in the chat, in seconds since 1970."""
+    return max((f.stat().st_mtime for f in (d / "job.json", d / "out" / "manifest.json", d / tools.CHAT / "chat.json") if f.is_file()), default=time.time())
 
 
 @asynccontextmanager
@@ -235,6 +239,7 @@ async def lifespan(app):
     t = asyncio.create_task(housekeeping())
     yield
     t.cancel()
+    await assistant.stop_all()
     for p in RUNNING.values():
         kill(p)
 
@@ -378,10 +383,10 @@ async def draw(jid: str, request: Request):
     return redraw(jid, d, opts.to_dict())
 
 
-def redraw(jid, d, options):
+def redraw(jid, d, options, card=""):
     (d / "options.json").write_text(json.dumps(options, indent=2), encoding="utf-8")
     save(d, state="queued", task="draw", progress=0, message="Waiting for a free slot", error="")
-    start(jid, "draw")
+    start(jid, "draw", dict(card=card))
     return JSONResponse(status(jid), 202)
 
 
@@ -404,6 +409,7 @@ def delete(jid: str):
     if jid in RUNNING:
         CANCELLED.add(jid)
         kill(RUNNING.get(jid))
+    assistant.drop(jid)
     (d / "job.json").unlink(missing_ok=True)
     remove(d)
 
@@ -494,9 +500,13 @@ async def plan_sheet(jid: str, page: int, request: Request):
     own = options["parts"].setdefault(row["part"], {})
     own["plan"] = {k: v for k, v in ((own.get("plan") or {}) | plan).items() if v is not None}
     told(Options.from_dict, options)
+    return redraw_sheet(jid, d, options, row["part"])
+
+
+def redraw_sheet(jid, d, options, part, card=""):
     (d / NEXT).write_text(json.dumps(options, indent=2), encoding="utf-8")
     save(d, state="queued", task="sheet", progress=0, message="Waiting for a free slot", error="")
-    start(jid, "sheet", dict(part=row["part"]))
+    start(jid, "sheet", dict(part=part, card=card))
     return JSONResponse(status(jid), 202)
 
 
@@ -677,6 +687,95 @@ async def apply(jid: str):
     except ValueError as e:
         raise HTTPException(422, str(e))
     return redraw(jid, d, options)
+
+
+# ------------------------------------------------------ the chat with Claude
+@app.get("/api/jobs/{jid}/chat", dependencies=[Depends(local)])
+def chat(jid: str, check: bool = False, quiet: bool = False):
+    """The conversation about this set, and whether Claude Code can be used. check: look again whether it is installed and signed in.
+    quiet: only the conversation, while the panel is closed. Then nothing is started."""
+    d = folder(jid)
+    return dict(claude=None if quiet else assistant.ready(check), **assistant.shown(jid, d, jid in RUNNING))
+
+
+@app.post("/api/jobs/{jid}/chat", status_code=202, dependencies=[Depends(local)])
+async def say(jid: str, request: Request):
+    """A message: {"text": "Why is there a warning?", "page": 5}. The answer is written into the conversation while it comes."""
+    raw = await request.body()
+    try:
+        b = json.loads(raw) if len(raw) <= 1 << 16 else None
+        text, page = b["text"].strip(), b.get("page")
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise HTTPException(422, "The request cannot be read")
+    if not text or len(text) > assistant.LONGEST:
+        raise HTTPException(422, f"Write a message of at most {assistant.LONGEST} characters")
+    folder(jid)
+    have = await run_in_threadpool(assistant.ready)
+    if not have["installed"] or not have["signed_in"]:
+        raise HTTPException(409, "Claude Code is not installed on this computer" if not have["installed"] else assistant.SIGN_IN)
+    d = finished(jid)
+    if jid in assistant.WORKING:
+        raise HTTPException(409, "Claude is still answering")
+    row = next((s for s in drawn(d)["sheets"] if s["page"] == page), None)
+    about = f"Open on the page: sheet {page}, {row['number']}, {row['title']}" + (f", part {row['part']}" if row.get("part") else "") if row else "No sheet is open"
+    turn = assistant.WORKING[jid] = assistant.Turn(jid, d, text, about)
+    t = asyncio.create_task(turn.run())
+    TASKS.add(t)
+    t.add_done_callback(TASKS.discard)
+    return chat(jid)
+
+
+@app.post("/api/jobs/{jid}/chat/stop", dependencies=[Depends(local)])
+async def hush(jid: str):
+    folder(jid)
+    await assistant.stop(jid)
+    return await run_in_threadpool(chat, jid)
+
+
+@app.delete("/api/jobs/{jid}/chat", dependencies=[Depends(local)])
+def forget_chat(jid: str):
+    """A new conversation. Proposed changes that are still open go with the old one."""
+    d = folder(jid)
+    if jid in assistant.WORKING or jid in RUNNING:
+        raise HTTPException(409, "Wait until this is finished")
+    shutil.rmtree(d / tools.CHAT, ignore_errors=True)
+    return chat(jid)
+
+
+@app.post("/api/jobs/{jid}/chat/{cid}", status_code=202, dependencies=[Depends(local)])
+async def decide_change(jid: str, cid: str, request: Request):
+    """What the person says about a proposed change: {"accept": true}. Accepted, it is drawn at once."""
+    try:
+        yes = json.loads((await request.body())[:100])["accept"]
+    except (ValueError, TypeError, KeyError):
+        yes = None
+    if not isinstance(yes, bool):
+        raise HTTPException(422, "The request cannot be read")
+    d = finished(jid)
+    c = assistant.card(d, cid)
+    if not c or c["state"] not in ("open", "drawing"):   # drawing: this was stopped, since nothing is running
+        raise HTTPException(409, "This change is not open any more")
+    if jid in assistant.WORKING:
+        raise HTTPException(409, "Claude is still answering")
+    if not yes:
+        assistant.mark(d, cid, "rejected")
+        return status(jid)
+    man = drawn(d)
+    options = told(tools.merged, man["options"], c["change"], man)
+    assistant.mark(d, cid, "drawing")
+    if c["part"] and edit.editable(d / "out"):
+        return redraw_sheet(jid, d, options, c["part"], cid)
+    return redraw(jid, d, options, cid)
+
+
+@app.get("/api/jobs/{jid}/chat/{cid}.png")
+def tried_picture(jid: str, cid: str):
+    """What Claude has tried, as it would look."""
+    d = folder(jid)
+    if not assistant.card(d, cid) or not (d / tools.CHAT / f"{cid}.png").is_file():
+        raise HTTPException(404, "File not found")
+    # A new conversation counts from C1 again, so a browser may not keep this picture.
+    return FileResponse(d / tools.CHAT / f"{cid}.png", media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 TYPES = {".pdf": "application/pdf", ".svg": "image/svg+xml", ".png": "image/png", ".dxf": "image/vnd.dxf", ".zip": "application/zip",
