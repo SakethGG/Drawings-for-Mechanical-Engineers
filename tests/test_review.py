@@ -249,7 +249,7 @@ def test_a_set_from_an_older_version_is_drawn_again_first(web, job, out, tmp_pat
 def test_the_review_from_the_page(web, job, fake):
     url, jid, d = fake.url + "/v1", job["id"], web.app_module.DATA / job["id"]
     ways = web.get(f"/api/jobs/{jid}/ai", headers=LOCAL).json()
-    assert [p["id"] for p in ways["providers"]] == list(providers.PROVIDERS) and ways["requests"] == [6, 12] and str(ROOT) in ways["commands"][0]["text"]
+    assert [p["id"] for p in ways["providers"]] == list(providers.PROVIDERS) and ways["review"]["requests"] == [6, 12] and str(ROOT) in ways["review"]["commands"][0]["text"]
     assert (ROOT / ".claude/skills/cad-drawings/SKILL.md").is_file() and "## Review for approval" in (ROOT / ".claude/skills/cad-drawings/SKILL.md").read_text(encoding="utf-8")
     r = post(web, "/api/ai/models", dict(provider="other", key="sk-wrong-key-1", base_url=url))
     assert r.status_code == 422 and "sk-wrong" not in r.text

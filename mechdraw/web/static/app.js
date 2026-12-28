@@ -1,5 +1,7 @@
 // Mechdraw front end. Plain modules, no build step. The server owns all choices (GET /api/meta).
 import { createReview } from './review.js';
+import { createRebuild } from './rebuild.js';
+import { createService } from './service.js';
 const $ = s => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
   const n = document.createElement(tag);
@@ -52,6 +54,8 @@ function show(name) {
 function home() { location.hash = ''; S.job = null; S.page = 0; S.parts = {}; $('#file').value = ''; show('upload'); }
 const file = (path, dl) => `api/jobs/${S.job.id}/files/${path.split('/').map(encodeURIComponent).join('/')}?v=${Math.round((S.job.result?.stamp || 0))}${dl ? '&download=true' : ''}`;
 
+const BUSY = { queued: 'In the queue', reading: 'Reading the assembly', drawing: 'Drawing the set', reviewing: 'The AI model is reviewing the set',
+  rebuilding: 'An AI model is building the parts again from the sheets', comparing: 'Comparing what was built with the model' };
 async function follow() {
   clearTimeout(follow.t);
   const id = S.job?.id;
@@ -61,9 +65,9 @@ async function follow() {
   if (S.job?.id !== id) return;
   const before = S.job.state;
   S.job = j;
-  if (['queued', 'reading', 'drawing', 'reviewing'].includes(j.state)) {
+  if (BUSY[j.state]) {
     show('work');
-    $('#work-title').textContent = j.state === 'queued' ? 'In the queue' : j.state === 'reviewing' ? 'The AI model is reviewing the set' : j.model ? 'Drawing the set' : 'Reading the assembly';
+    $('#work-title').textContent = j.state === 'drawing' && !j.model ? BUSY.reading : BUSY[j.state];
     $('#work-msg').textContent = j.message || '';
     $('#rule-fill').style.width = `${Math.round(j.progress * 100)}%`;
     $('#rule').setAttribute('aria-valuenow', Math.round(j.progress * 100));
@@ -75,7 +79,9 @@ async function follow() {
     S.ready = null;                                  // the review may have changed the options
     if (j.error) toast(j.error);
     if (before === 'reviewing' && !j.error) { S.tab = 'review'; Review.reset(); }
-    openSheets();
+    if (['rebuild', 'compare'].includes(j.task) && BUSY[before]) { S.tab = 'rebuild'; Rebuild.reset(); }
+    if (j.task === 'draw' && BUSY[before] && !j.error) try { if (await Rebuild.after()) return; } catch (e) { S.tab = 'rebuild'; toast(e.message); }
+    if (S.job?.id === id) openSheets();
   }
   else { if (j.error) toast(j.error); openSetup(); }
 }
@@ -262,12 +268,17 @@ const generate = guard(async () => {
 });
 
 // ---------------------------------------------------------------- drawings
-const Review = createReview({ S, el, api, toast, guard, follow, go: i => go(i), setBadge: n => { $('#badge').hidden = !n; $('#badge').textContent = n; $('#badge').title = `${n} open`; } });
+const badge = (id, what) => n => { const b = $(id); b.hidden = !n; b.textContent = n; b.title = `${n} ${what}`; };
+const Service = createService({ S, el, api, toast, guard, follow, redraw: () => { Review.draw(); Rebuild.draw(); } });
+const Review = createReview({ S, el, api, guard, follow, go: i => go(i), setBadge: badge('#badge', 'open'), service: Service });
+const Rebuild = createRebuild({ S, el, api, guard, follow, go: i => go(i), setBadge: badge('#badge-rebuild', 'not the same'), service: Service, openReview: () => tab('review') });
+const TABS = ['checks', 'rebuild', 'review'];
 function tab(name) {
   S.tab = name;
-  for (const t of ['checks', 'review']) { $('#' + t).hidden = t !== name; $('#tab-' + t).setAttribute('aria-selected', String(t === name)); }
-  $('#sheets').classList.toggle('wide', name === 'review');
+  for (const t of TABS) { $('#' + t).hidden = t !== name; $('#tab-' + t).setAttribute('aria-selected', String(t === name)); }
+  $('#sheets').classList.toggle('wide', name !== 'checks');
   Review.draw();
+  Rebuild.draw();
   fit();
 }
 const V = { s: 1, x: 0, y: 0, w: 1, h: 1 };
@@ -282,6 +293,7 @@ function openSheets() {
   $('#rail').replaceChildren(...r.sheets.map((s, i) => {
     const f = findings(s), e = f.filter(q => q.level === 'error').length;
     return el('button', { class: 'thumb', data: { i }, onclick: () => go(i) }, el('img', { src: file(s.files.png), alt: '', loading: 'lazy' }),
+      s.part && Rebuild.kind(s.part) !== 'none' && el('i', { class: 'proof ' + Rebuild.kind(s.part), title: 'Built again from this sheet alone' }, Rebuild.label(s.part)),
       el('span', { title: s.title }, el('b', {}, s.number), el('em', {}, label(s))), e ? el('i', { class: 'dot bad', title: `${e} error(s)` }) : el('i', { class: 'dot ok', title: 'No errors' }));
   }));
   go(Math.min(S.page, r.sheets.length - 1));
@@ -301,6 +313,8 @@ function go(i) {
   checks();
   Review.turned();
   Review.draw();
+  Rebuild.turned();
+  Rebuild.draw();
 }
 function checks() {
   const r = S.job.result, s = sheet(), sum = r.summary;
@@ -310,7 +324,8 @@ function checks() {
   $('#checks').replaceChildren(...[
     el('div', { class: 'verdict ' + (sum.errors ? 'bad' : 'ok') }, el('b', {}, sum.errors ? count(sum.errors, 'error') : 'No errors'), el('span', {}, `${count(sum.sheets, 'sheet')} checked, ${count(sum.warnings, 'warning')}`)),
     el('h3', {}, `${s.number} ${s.kind === 'part' ? s.title : label(s)}`),
-    el('dl', {}, ...[['Sheet', s.size], ['Scale', s.scale], s.dimensions && ['Dimensions', s.dimensions], s.datums.length && ['Datums', [...new Set(s.datums)].sort().join(', ')]].filter(Boolean).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, String(v))])),
+    el('dl', {}, ...[['Sheet', s.size], ['Scale', s.scale], s.dimensions && ['Dimensions', s.dimensions], s.datums.length && ['Datums', [...new Set(s.datums)].sort().join(', ')],
+      s.part && ['Rebuilt', Rebuild.label(s.part)]].filter(Boolean).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, String(v))])),
     mine.length ? el('ul', {}, ...mine.map(item)) : el('p', { class: 'hint' }, 'Nothing to report on this sheet.'),
     ...(all.length ? [el('h3', {}, 'Whole set'), el('ul', {}, ...all.map(item))] : []),
     r.qa.some(f => f.rule === 'material') ? el('button', { class: 'btn quiet', onclick: () => openSetup() }, 'Fill in materials') : null,
@@ -354,7 +369,7 @@ function wire() {
     const v = $('#bulk-mat').value.trim();
     for (const p of S.job.model.parts) if (kindOf(p) === 'make') { partOpt(p).material = v; document.querySelector(`#r-${p.id} [data-k=material]`).value = v; }
   });
-  for (const t of ['checks', 'review']) $('#tab-' + t).addEventListener('click', () => tab(t));
+  for (const t of TABS) $('#tab-' + t).addEventListener('click', () => tab(t));
   $('#prev').addEventListener('click', () => go(S.page - 1)); $('#next').addEventListener('click', () => go(S.page + 1));
   $('#zin').addEventListener('click', () => zoom(1.4)); $('#zout').addEventListener('click', () => zoom(1 / 1.4)); $('#fit').addEventListener('click', fit);
   const v = $('#view'), fingers = new Map();
@@ -380,6 +395,19 @@ function wire() {
     if (f) { e.preventDefault(); f(); }
   });
   addEventListener('hashchange', route);
+  // An AI tool in a terminal works next to this page, so look for news while one of its panels is open.
+  setInterval(async () => {
+    const box = $('#' + S.tab), at = document.activeElement;
+    if (S.tab === 'checks' || document.hidden || $('#sheets').hidden || S.job?.state !== 'done' || box.contains(at) && /INPUT|TEXTAREA|SELECT/.test(at.tagName) && at.type !== 'radio') return;
+    const id = S.job.id, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    try {
+      const j = await api('jobs/' + id);
+      if (S.job?.id !== id || S.job.state !== 'done') return;
+      if (j.state !== 'done') return follow();
+      if (!same(j.review, S.job.review)) { S.job.review = j.review; Review.news(); }
+      if (!same([j.readers, j.rebuild], [S.job.readers, S.job.rebuild])) { S.job.readers = j.readers; S.job.rebuild = j.rebuild; Rebuild.draw(); }
+    } catch { /* the next look may work */ }
+  }, 4000);
 }
 const route = guard(async () => {
   const id = /job=([\w-]{16})/.exec(location.hash)?.[1];

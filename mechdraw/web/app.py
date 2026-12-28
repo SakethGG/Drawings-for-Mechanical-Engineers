@@ -1,5 +1,5 @@
 """Web interface: upload a STEP file, choose options, watch the progress, browse and download the set, let an AI model
-review it and decide about what it suggests.
+build the parts again from their sheets, let it review the set, and decide about what it suggests.
 
 Every job is a folder (input.step, parts.json, model.json.gz, options.json, out/, job.json), so results survive
 a restart. Geometry work runs in child processes: a bad file can crash a child but not the server.
@@ -30,7 +30,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import __version__, approval
+from .. import __version__, approval, rebuild
 from ..ai.providers import OWN_ADDRESS, PROVIDERS, AIError, connect
 from ..standards import ANSI_SERIES, DENSITY, ISO_SERIES, SCALES, SHEETS, Options, scale_text
 from . import keys
@@ -40,11 +40,13 @@ ROOT = HERE.parents[1]                                   # the folder that holds
 DATA = Path(os.environ.get("MECHDRAW_DATA", ROOT / "data")).resolve()
 MAX_BYTES = int(float(os.environ.get("MECHDRAW_MAX_MB", "300")) * 1024 * 1024)
 KEEP_HOURS = float(os.environ.get("MECHDRAW_KEEP_HOURS", "168"))
-REVIEW_LIMIT = float(os.environ.get("MECHDRAW_REVIEW_SECONDS", "7200"))
+REVIEW_LIMIT = float(os.environ.get("MECHDRAW_REVIEW_SECONDS", "7200"))     # also for a rebuild
 READ_LIMIT = float(os.environ.get("MECHDRAW_READ_SECONDS", "600"))
 DRAW_LIMIT = float(os.environ.get("MECHDRAW_DRAW_SECONDS", "3600"))
 EXAMPLES = {"bearing_unit": ("Bearing unit", ROOT / "examples" / "bearing_unit.step"),
             "bracket_vise": ("Bracket and clamp jaw", ROOT / "examples" / "bracket_vise.step")}
+KEPT = (approval.FILE, rebuild.FILE)                     # outlive the drawings: what was decided, and which sheets were tested
+ON_A_SET = {"review": "reviewing", "rebuild": "rebuilding", "compare": "comparing"}     # tasks on a finished set, which stays whatever happens
 JOB_ID = re.compile(r"[A-Za-z0-9_-]{16}")
 PROGRESS = re.compile(r"\s*(\d+)%\s+(.*)")
 SLOTS = asyncio.Semaphore(int(os.environ.get("MECHDRAW_JOBS", "1")))
@@ -131,37 +133,41 @@ def kill(p):
 
 
 async def run(jid, kind, ai=None):
-    """kind: read, draw or review. ai: the choices for a review, with the key. It goes to the child process only, by its environment."""
+    """kind: read, draw or one of ON_A_SET. ai: the choices for a review or a rebuild, with the key. It goes to the child process only, by its environment."""
     d = DATA / jid
     try:
         async with SLOTS:
             if not d.exists() or jid in CANCELLED:
                 return
-            name = read(d)["name"]
+            name, model, out, options = read(d)["name"], str(d / "input.step"), str(d / "out"), str(d / "options.json")
             if kind == "read":
                 save(d, state="reading", progress=0.05, message="Reading the STEP file")
                 code, err = await child(jid, ["mechdraw.web.worker", str(d), name], READ_LIMIT)
                 good = code == 0 and (d / "parts.json").exists()
                 after = "ready"
-            elif kind == "review":
-                save(d, state="reviewing", progress=0.01, message="Starting")
-                code, err = await child(jid, ["mechdraw", "review", str(d / "input.step"), "-o", str(d / "out"), "-c", str(d / "options.json"), "--name", name,
-                                              *(f"--{k}={ai[v]}" for k, v in (("provider", "provider"), ("model", "model"), ("base-url", "base_url"), ("note", "note")) if ai[v])],
-                                        REVIEW_LIMIT, {PROVIDERS[ai["provider"]]["env"]: ai["key"]} if ai["key"] else None)
-                good, after = code == 0, "done"
-                if not good and d.exists() and jid not in CANCELLED:             # the drawings are still there
-                    save(d, state="done", progress=1, message="", error=err or "The review stopped. See log.txt in the job folder.")
+            elif kind in ON_A_SET:
+                save(d, state=ON_A_SET[kind], progress=0.01, message="Starting")
+                args = {"review": ["review", model, "-o", out, "-c", options, "--name", name], "rebuild": ["rebuild", model, "-o", out],
+                        "compare": ["rebuild", model, "-o", out, "--hand-in", str(readers_of(jid)), "--by", "Your own AI tool"]}[kind]
+                more = [f"--{k}={ai[v]}" for k, v in (("provider", "provider"), ("model", "model"), ("base-url", "base_url"), ("note", "note")) if ai.get(v)] if ai else []
+                started = time.time() - 2
+                code, err = await child(jid, ["mechdraw", *args, *more, *(f"--part={p}" for p in (ai or {}).get("parts") or ())],
+                                        REVIEW_LIMIT, {PROVIDERS[ai["provider"]]["env"]: ai["key"]} if ai and ai["key"] else None)
+                if not d.exists() or jid in CANCELLED:
                     return
+                found = d / "out" / rebuild.FILE
+                if not (code == 0 or kind != "review" and code == 1 and found.is_file() and found.stat().st_mtime > started):      # 1: a sheet gave another part
+                    err = err or "It stopped. See log.txt in the job folder."
+                save(d, state="done", progress=1, message="", error=err)         # the drawings are still there
+                return
             else:
                 save(d, state="drawing", progress=0.01, message="Starting")
-                review = d / "out" / approval.FILE
-                kept = review.read_bytes() if review.is_file() else None         # what was decided outlives the drawings
+                kept = {n: (d / "out" / n).read_bytes() for n in KEPT if (d / "out" / n).is_file()}
                 shutil.rmtree(d / "out", ignore_errors=True)
-                if kept:
-                    review.parent.mkdir(exist_ok=True)
-                    review.write_bytes(kept)
-                code, err = await child(jid, ["mechdraw", "draw", str(d / "input.step"), "-o", str(d / "out"), "-c",
-                                              str(d / "options.json"), "--name", name], DRAW_LIMIT)
+                for n, data in kept.items():
+                    (d / "out").mkdir(exist_ok=True)
+                    (d / "out" / n).write_bytes(data)
+                code, err = await child(jid, ["mechdraw", "draw", model, "-o", out, "-c", options, "--name", name], DRAW_LIMIT)
                 good = code in (0, 1) and (d / "out" / "manifest.json").exists()       # 1: drawn, with findings
                 after = "done"
             if not d.exists() or jid in CANCELLED:
@@ -177,7 +183,17 @@ async def run(jid, kind, ai=None):
         RUNNING.pop(jid, None)
         CANCELLED.discard(jid)
         if not (d / "job.json").exists():                # deleted while it ran: Windows keeps files that are in use
-            shutil.rmtree(d, ignore_errors=True)
+            remove(d)
+
+
+def readers_of(jid):
+    """What an AI tool of the person's own gets to read. It lies outside of the job and of this project, so that nothing next to it gives the answer away."""
+    return keys.file().parent / "readers" / jid
+
+
+def remove(d):
+    shutil.rmtree(d, ignore_errors=True)
+    shutil.rmtree(readers_of(d.name), ignore_errors=True)
 
 
 def start(jid, kind, ai=None):
@@ -193,7 +209,7 @@ async def housekeeping():
             f = d / "job.json"
             f, hours = (f, KEEP_HOURS) if f.exists() else (d, 24)        # without job.json: what is left of a deleted job
             if JOB_ID.fullmatch(d.name) and d.name not in RUNNING and time.time() - f.stat().st_mtime > hours * 3600:
-                shutil.rmtree(d, ignore_errors=True)
+                remove(d)
         await asyncio.sleep(3600)
 
 
@@ -201,8 +217,8 @@ async def housekeeping():
 async def lifespan(app):
     DATA.mkdir(parents=True, exist_ok=True)
     for d in DATA.iterdir():                             # jobs cut off by a restart
-        if JOB_ID.fullmatch(d.name) and (d / "job.json").exists() and read(d).get("state") in ("queued", "reading", "drawing", "reviewing"):
-            save(d, state="done" if read(d).get("task") == "review" else "failed", error="The server was restarted while this job was running. Start it again.")
+        if JOB_ID.fullmatch(d.name) and (d / "job.json").exists() and read(d).get("state") in ("queued", "reading", "drawing", *ON_A_SET.values()):
+            save(d, state="done" if read(d).get("task") in ON_A_SET else "failed", error="The server was restarted while this job was running. Start it again.")
     t = asyncio.create_task(housekeeping())
     yield
     t.cancel()
@@ -286,6 +302,13 @@ def status(jid: str):
     j["outdated"] = "result" in j and approval.outdated(j["result"])
     if "result" in j and (d / "out" / approval.FILE).is_file():
         j["review"] = shown(approval.load(d / "out"), j["result"])
+    if "result" in j:
+        j["testable"] = all("words" in s for s in j["result"]["sheets"])
+        for s in j["result"]["sheets"]:
+            s.pop("words", None)                         # only for the test, and much to send
+        j["rebuild"] = {p: {k: v for k, v in r.items() if k != "steps"} for p, r in rebuild.load(d / "out").items()}
+        if j["testable"] and readers_of(jid).is_dir():
+            j["readers"] = rebuild.waiting(d / "out", readers_of(jid))
     return j
 
 
@@ -331,7 +354,7 @@ def cancel(jid: str):
     if jid in RUNNING:
         CANCELLED.add(jid)
         kill(RUNNING.get(jid))
-        save(d, message="", state="done" if read(d).get("task") == "review" else "ready" if (d / "parts.json").exists() else "failed", progress=0, error="Cancelled")
+        save(d, message="", state="done" if read(d).get("task") in ON_A_SET else "ready" if (d / "parts.json").exists() else "failed", progress=0, error="Cancelled")
     return status(jid)
 
 
@@ -342,16 +365,16 @@ def delete(jid: str):
         CANCELLED.add(jid)
         kill(RUNNING.get(jid))
     (d / "job.json").unlink(missing_ok=True)
-    shutil.rmtree(d, ignore_errors=True)
+    remove(d)
 
 
-# ---------------------------------------------------------------- AI review
+# ------------------------------------------------- AI: rebuild and review
 def local(request: Request):
     """A key costs money and paths are private. So this answers only to the page itself, on the computer that runs the server:
     other computers have another address, other web pages cannot send this header, and a trick with DNS shows in the host name."""
     here = ("127.0.0.1", "::1", "localhost")
     if not request.client or request.client.host not in here or request.url.hostname not in here or request.headers.get("x-mechdraw") != "1":
-        raise HTTPException(403, "The AI review can only be used on the computer that runs Mechdraw, at http://127.0.0.1 or http://localhost")
+        raise HTTPException(403, "AI models can only be used on the computer that runs Mechdraw, at http://127.0.0.1 or http://localhost")
 
 
 async def body_of(request, **fields):
@@ -388,18 +411,22 @@ def finished(jid):
 
 @app.get("/api/jobs/{jid}/ai", dependencies=[Depends(local)])
 def ai_ways(jid: str):
-    """The two ways to a review: a provider with a key, or a tool of the person's own that runs in this folder."""
-    from ..ai.agents import requests_needed
+    """The two ways to a review or a rebuild: a provider with a key, or a tool of the person's own that runs in a terminal."""
+    from ..ai import agents, rebuilder
     d = folder(jid)
     man, have = drawn(d), keys.known()
     at = lambda name: (d / name).relative_to(ROOT).as_posix() if d.is_relative_to(ROOT) else (d / name).as_posix()
     task = (f"Review a set of drawings with the skill in .claude/skills/cad-drawings/SKILL.md, section Review for approval. The drawings are in {at('out')}, the model is "
             f"{at('input.step')} and the options are {at('options.json')}. Work out which views, which tolerances and which decisions of a person each part needs, and file "
             f"everything with mechdraw suggest {at('out')} FILE. Do not draw into {at('out')} and do not approve anything. I decide on the web page.")
-    quote = (lambda t: f'"{t}"') if sys.platform == "win32" else shlex.quote
     return dict(providers=[dict(id=k, name=p["name"], keys=p["keys"], model=p["model"], base_url=p["base_url"], own_address=k in OWN_ADDRESS, key=have.get(k, "")) for k, p in PROVIDERS.items()],
-                requests=requests_needed(man), task=task,
-                commands=[dict(name=n, text=f"cd {quote(str(ROOT))}\n{c} {quote(task)}") for n, c in (("Claude Code", "claude"), ("Codex", "codex"))])
+                review=dict(requests=agents.requests_needed(man), **typed(ROOT, task)), rebuild=dict(requests=rebuilder.requests_needed(man)))
+
+
+def typed(where, task):
+    """What the person pastes into a terminal."""
+    quote = (lambda t: f'"{t}"') if sys.platform == "win32" else shlex.quote
+    return dict(task=task, commands=[dict(name=n, text=f"cd {quote(str(where))}\n{c} {quote(task)}") for n, c in (("Claude Code", "claude"), ("Codex", "codex"))])
 
 
 @app.post("/api/ai/models", dependencies=[Depends(local)])
@@ -425,7 +452,71 @@ async def ai_forget(request: Request):
 @app.post("/api/jobs/{jid}/review", status_code=202, dependencies=[Depends(local)])
 async def review(jid: str, request: Request):
     b = await body_of(request, model=200, base_url=300, note=1500)
+    return ask(jid, finished(jid), "review", b)
+
+
+@app.post("/api/jobs/{jid}/rebuild", status_code=202, dependencies=[Depends(local)])
+async def rebuild_(jid: str, request: Request):
+    """A model builds the parts again from their sheets. parts: ids with commas between them, or nothing for all."""
+    b = await body_of(request, model=200, base_url=300, parts=4000)
     d = finished(jid)
+    have = testable(d)
+    b["parts"] = [p for p in b["parts"].split(",") if p]
+    if set(b["parts"]) - set(have):
+        raise HTTPException(422, "There is no such detail sheet")
+    return ask(jid, d, "rebuild", b)
+
+
+def testable(d):
+    """The parts with a detail sheet, in a set that can be tested."""
+    try:
+        have = [s["part"] for s in rebuild.manifest(d / "out")["sheets"] if s.get("part")]
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    if not have:
+        raise HTTPException(409, "There is no detail sheet to rebuild. Draw the parts first")
+    return have
+
+
+@app.post("/api/jobs/{jid}/readers", dependencies=[Depends(local)])
+async def readers(jid: str, again: bool = False, parts: str = ""):
+    """Puts the sheets where an AI tool of the person's own can read them, and nothing else. What it has written stays, unless the sheet has changed.
+    again: throw it away. parts: ids with commas between them, or nothing for all."""
+    d, box = finished(jid), readers_of(jid)
+    have = testable(d)
+    if set(filter(None, parts.split(","))) - set(have):
+        raise HTTPException(422, "There is no such detail sheet")
+    have, got = [p for p in have if not parts or p in parts.split(",")], rebuild.waiting(d / "out", box)
+    ask_for = have if again else [p for p in have if got.get(p, "old") == "old"]
+    if ask_for:
+        box.mkdir(parents=True, exist_ok=True, mode=0o700)
+        p = await asyncio.create_subprocess_exec(sys.executable, "-m", "mechdraw", "rebuild", str(d / "input.step"), "-o", str(d / "out"), "--hand-out", str(box), *(f"--part={q}" for q in ask_for),
+                                                 cwd=ROOT, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, env={**os.environ, "PYTHONUTF8": "1"})
+        try:
+            err = (await asyncio.wait_for(p.communicate(), 300))[1].decode("utf-8", "replace").strip()
+        finally:
+            if p.returncode is None:
+                p.kill()
+        if p.returncode:
+            raise HTTPException(500, (err.splitlines() or ["The sheets could not be prepared"])[-1].removeprefix("error: "))
+    task = ("Each folder here holds the drawing of one part and a TASK.md. Do these tasks one after the other, each part from nothing, with only the files in its folder. "
+            "Do not look for the CAD model or for anything else about these parts: the point is to find out whether the drawings alone say enough. Skip folders that have a recipe.json already.")
+    return dict(folder=str(box), parts=rebuild.waiting(d / "out", box), **typed(box, task))
+
+
+@app.post("/api/jobs/{jid}/compare", status_code=202, dependencies=[Depends(local)])
+async def compare(jid: str):
+    """Compares with the model what that tool has built."""
+    d = finished(jid)
+    testable(d)
+    if "done" not in rebuild.waiting(d / "out", readers_of(jid)).values():
+        raise HTTPException(409, "Your AI tool has not built anything yet")
+    save(d, state="queued", task="compare", progress=0, message="Waiting for a free slot", error="")
+    start(jid, "compare")
+    return JSONResponse(status(jid), 202)
+
+
+def ask(jid, d, kind, b):
     if not b["model"]:
         raise HTTPException(422, "Choose a model")
     b["key"] = keys.find(b["provider"], b["base_url"])[0]
@@ -433,8 +524,8 @@ async def review(jid: str, request: Request):
         connect(b["provider"], b["model"], b["key"], b["base_url"])
     except AIError as e:
         raise HTTPException(422, str(e))
-    save(d, state="queued", task="review", progress=0, message="Waiting for a free slot", error="")
-    start(jid, "review", b)
+    save(d, state="queued", task=kind, progress=0, message="Waiting for a free slot", error="")
+    start(jid, kind, b)
     return JSONResponse(status(jid), 202)
 
 
