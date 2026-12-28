@@ -1,7 +1,9 @@
 """The start files: the right Python, and files that Windows and macOS accept."""
 import importlib.util
+import io
 import socket
 import sys
+import tokenize
 
 import pytest
 
@@ -53,3 +55,23 @@ def test_the_line_ends_and_the_right_to_run():
     assert b"\r" not in mac.read_bytes()
     if sys.platform != "win32":
         assert mac.stat().st_mode & 0o100
+
+
+def newer_f_strings(text):
+    """Lines with an f-string that only Python 3.12 and later can read: its own quote, or a backslash, inside of the braces."""
+    out, open_ = [], []
+    for t in tokenize.generate_tokens(io.StringIO(text).readline):
+        if t.type in (tokenize.FSTRING_START, tokenize.STRING) and open_ and (open_[-1] in t.string or "\\" in t.string):
+            out.append(t.start[0])
+        if t.type == tokenize.FSTRING_START:
+            open_.append(t.string.lstrip("rRfF"))
+        elif t.type == tokenize.FSTRING_END:
+            open_.pop()
+    return out
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="this Python would not have read the files")
+def test_python_3_11_can_read_every_file():
+    assert newer_f_strings('a = f"{b if c == "in" else d}"\nb = f"{c[\'d\']}"') == [1]
+    bad = {str(f.relative_to(ROOT)): n for d in ("mechdraw", "tests") for f in (ROOT / d).rglob("*.py") if (n := newer_f_strings(f.read_text(encoding="utf-8")))}
+    assert not bad
