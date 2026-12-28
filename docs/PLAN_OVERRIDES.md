@@ -85,7 +85,7 @@ So when you change `front` or `up`, draw once, read the new `box`, and then set 
 | `front` | `"+x"`, `"-x"`, `"+y"`, `"-y"`, `"+z"`, `"-z"` | The side of the CAD model that faces the reader |
 | `up` | same | The direction of the CAD model that points up. Give it together with `front` |
 | `views` | list of view names | Exactly these views. The front view is always first and always there. Without this key, views are added by themselves for shapes that nothing shows |
-| `section` | `{"view": "right", "at": 12.5}` | That view becomes a section. `at` is the position of the cut along the axis the view looks along (last column of the table) |
+| `section` | `{"view": "right", "at": 12.5}` | That view becomes a section. `at` is the position of the cut along the axis the view looks along (last column of the table). It has to lie inside the part |
 | `section` | `{"axis": "y", "at": 0}` | The same, and the view is chosen for you |
 | `section` | `false` | No section |
 | `section` | not given | A section is chosen when there are bores or pockets. One more is added, free on the sheet (`front#0` in `sections` of the plan), when a wall or pocket is hidden from all sides. With `section` in the plan there is only the one you name |

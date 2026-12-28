@@ -486,6 +486,16 @@ def test_wrong_options_are_refused_by_name(bad):
         S.draw(S.box(10, 10, 10), **bad)
 
 
+@pytest.mark.parametrize("plan, say", [
+    ({"views": ["inside"]}, "may hold front, top"), ({"views": 5}, "may hold front, top"), ({"scale": "huge"}, "a ratio such as 1:2"), ({"front": "+q"}, "one of +x"),
+    ({"front": "+x", "up": "-x"}, "two different axes"), ({"section": "diagonal"}, "must look like"), ({"section": True}, "must look like"),
+    ({"section": {"at": 5}}, "must look like"), ({"section": {"view": "top", "at": 999}}, "does not cut the part, which goes from"), ({"section": {"axis": "x", "at": 0}}, "does not cut the part")])
+def test_a_plan_that_cannot_be_drawn_is_refused(plan, say):
+    with pytest.raises(ValueError) as e:
+        S.draw(S.plate(), parts={"P001": {"plan": plan}})
+    assert say in str(e.value)
+
+
 def test_texts_keep_to_known_wording(plate):
     """Agents and shops search for these words, so a change must be deliberate."""
     for t in S.words(plate[0], "dim"):

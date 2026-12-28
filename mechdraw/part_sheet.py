@@ -152,7 +152,10 @@ class PartPlan:
                               {2: "front", 1: "top", 0: "right"}[ax])
                 if v not in self.views:
                     self.views.append(v)
-                self.sections[v] = (ax, float(s.get("at", (F.box[ax] + F.box[ax + 3]) / 2)))
+                at = float(s.get("at", (F.box[ax] + F.box[ax + 3]) / 2))
+                if not F.box[ax] < at < F.box[ax + 3]:
+                    raise ValueError(f"plan.section: {AX[ax]} = {at:g} does not cut the part, which goes from {F.box[ax]:g} to {F.box[ax + 3]:g}")
+                self.sections[v] = (ax, at)
         if not self.opts.sections:
             self.sections = {}
 

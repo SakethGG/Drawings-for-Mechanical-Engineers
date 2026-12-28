@@ -62,6 +62,8 @@ LAYERS = {
 
 
 PART_KEYS = ("name", "material", "finish", "kind", "plan", "tolerances")
+VIEWS = ("front", "top", "bottom", "right", "left", "back")
+SIDES = ("+x", "-x", "+y", "-y", "+z", "-z")
 PLAN_KEYS = ("front", "up", "views", "section", "origin", "datums", "scale", "details", "notes", "dims", "skip_dims", "auxiliary")   # docs/PLAN_OVERRIDES.md
 TYPES = {str: "text", bool: "true or false", int: "a whole number", list: "a list", dict: "an object"}
 
@@ -153,6 +155,14 @@ class Options:
             need(isinstance(plan, dict), f"parts.{pid}: plan must be an object")
             odd = set(plan) - set(PLAN_KEYS)
             need(not odd, f"parts.{pid}.plan: unknown key {', '.join(sorted(odd))}. Known keys: {', '.join(PLAN_KEYS)}")
+            see, cut, scale = plan.get("views") or [], plan.get("section"), plan.get("scale")
+            need(isinstance(see, list) and all(isinstance(v, str) for v in see) and set(see) <= set(VIEWS), f"parts.{pid}.plan.views may hold {', '.join(VIEWS)}")
+            need(not scale or parse_scale(scale), f"parts.{pid}.plan.scale must be a ratio such as 1:2")
+            for k in ("front", "up"):
+                need(not plan.get(k) or plan[k] in SIDES, f"parts.{pid}.plan.{k} must be one of {', '.join(SIDES)}")
+            need(not (plan.get("front") and plan.get("up")) or plan["front"][1] != plan["up"][1], f"parts.{pid}.plan: front and up must be two different axes")
+            need(cut in (None, False) or isinstance(cut, dict) and set(cut) <= {"view", "axis", "at"} and (cut.get("view") in VIEWS or not cut.get("view") and cut.get("axis") in ("x", "y", "z"))
+                 and type(cut.get("at", 0)) in (int, float), f'parts.{pid}.plan.section must look like {{"view": "right", "at": 12.5}}, {{"axis": "y", "at": 0}} or false')
             num = lambda v: isinstance(v, list) and all(type(n) in (int, float) for n in v)
             for k in ("dims", "skip_dims"):
                 q = plan.get(k) or {}
