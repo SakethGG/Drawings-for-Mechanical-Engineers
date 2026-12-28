@@ -20,8 +20,23 @@ On this machine `python` below means `.venv/bin/python` (Windows: `.venv\Scripts
 5. Judge each sheet with [`docs/REVIEW_CHECKLIST.md`](../../../docs/REVIEW_CHECKLIST.md). To change views, section, datums, scale or a single dimension, set
    `parts.<id>.plan` ([`docs/PLAN_OVERRIDES.md`](../../../docs/PLAN_OVERRIDES.md)) and try it with `--only <id>` in a scratch folder. Never edit a drawing file.
 6. Repeat until `python -m mechdraw check OUT` reports 0 errors and you can explain each warning.
-7. Do "Review for approval" below, if the person wants tolerances.
-8. Hand over: the combined PDF, the ZIP, and a short list of what the person has to decide.
+7. Do the "Rebuild test" below for the detail sheets.
+8. Do "Review for approval" below, if the person wants tolerances.
+9. Hand over: the combined PDF, the ZIP, what the rebuild test showed, and a short list of what the person has to decide.
+
+## Rebuild test
+
+It shows whether the sheets say enough: a reader who knows only a sheet builds the part again, and the program compares volume and shape with the model.
+
+1. `python -m mechdraw rebuild FILE.step -o OUT --hand-out DIR`, with a folder outside of the project. Each part gets a folder with pictures of its sheet and a `TASK.md`.
+2. The reader has to be blind. If you can start agents that begin without your context, give each of them one folder and nothing else. If you read yourself, use only the
+   files in that folder. **Take no number from the model, `manifest.json`, `brief` or your memory of them.** A size that the sheet does not give goes into `missing`.
+3. `python -m mechdraw rebuild FILE.step -o OUT --hand-in DIR --by "YOUR NAME"`.
+4. For each sheet that differs, look at the places that the result names. If the size is there and was misread, read the sheet again from the start. If it is absent or hard to
+   find, change the plan of the part, draw again, and test the new sheet. Do not correct a reading with what the comparison told you: then it proves nothing.
+5. Tell the person which sheets passed and which did not. A sheet with the note about limited dimensions cannot pass: say so.
+
+Details: [`docs/REBUILD.md`](../../../docs/REBUILD.md).
 
 ## Review for approval
 

@@ -60,10 +60,12 @@ and the tests all call it.
 | `approval.py` | From suggestion to option: `brief`, `suggest`, `decide`, `apply`. The list lives in `review.json` next to the drawings |
 | `ai/providers.py` | One question to any AI model, with a schema for the answer. Claude through Anthropic's package, all others through OpenAI's |
 | `ai/agents.py` | The four agents of a review and the order in which they work |
+| `rebuild.py` | The rebuild test: numbers printed on a sheet, steps written with them, the solid they give, and its comparison with the model. The results live in `rebuild.json` next to the drawings |
+| `ai/rebuilder.py` | An AI model as the reader of that test |
 | `jobs.py` | `run_many`: runs kernel calls in child processes with a time limit. `Workers`: processes that draw whole sheets |
 | `web/app.py`, `web/worker.py` | FastAPI server and the process that reads an upload |
 | `web/keys.py` | API keys of the person who runs the server |
-| `web/static/` | The page. Plain JavaScript modules, three.js for the 3D view, no build step. `review.js` is the AI review |
+| `web/static/` | The page. Plain JavaScript modules, three.js for the 3D view, no build step. `review.js` is the AI review, `rebuild.js` the rebuild test, `service.js` the choice of a service or tool for both |
 
 ## Things worth knowing
 

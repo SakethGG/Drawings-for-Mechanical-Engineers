@@ -51,6 +51,9 @@ python -m mechdraw draw FILE.step -o OUT -c options.json
 `brief OUT [PART]` prints what a model needs to know, `suggest OUT FILE` files what it found. These two are all that an agent needs. The form of the file
 is in the [skill](../.claude/skills/cad-drawings/SKILL.md).
 
+If the [rebuild test](REBUILD.md) has run before, the view planner gets what came out of it, sheet by sheet: what was built wrongly and which sizes nobody
+found. Changed sheets then have to be tested again.
+
 ## What leaves the computer, and what it costs
 
 - Drawing needs no internet. Only a review sends something, and only when you start it: pictures of the sheets (with the title block), names and sizes of

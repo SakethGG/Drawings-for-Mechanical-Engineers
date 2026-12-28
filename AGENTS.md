@@ -32,6 +32,8 @@ the same `.venv` and open the web page. If `.venv` is there already, use it. No 
 | `python -m mechdraw draw … --only P003` | Redraw one detail sheet while you tune its plan. Use a separate `-o` folder: it holds only that sheet |
 | `python -m mechdraw check OUT` | Print the check report again |
 | `python -m mechdraw look OUT 4 --zone B2-D5` | Save a zoomed picture of part of a sheet, so that you can read it |
+| `python -m mechdraw rebuild FILE.step -o OUT` | Proof of the detail sheets: a reader who sees only a sheet builds the part again, and the result is compared with the model. See [`docs/REBUILD.md`](docs/REBUILD.md) |
+| `python -m mechdraw try FOLDER` | For that reader: build `recipe.json` and draw it |
 | `python -m mechdraw brief OUT [P003]` | What you need to know to choose views and tolerances: parts, features with their ids, neighbours, choices |
 | `python -m mechdraw suggest OUT FILE` | File your suggestions. They are checked and wait for the person. Nothing is printed by this |
 | `python -m mechdraw approve OUT T1 T4=k5 -c options.json` | Write what **the person** has accepted into the options. Without ids: show the list |
@@ -58,6 +60,7 @@ Exit codes of `draw`: `0` clean, `1` drawn but with errors to fix, `2` could not
 
 - `check` reports 0 errors, and you can say why each remaining warning is acceptable.
 - You have looked at every page and gone through [`docs/REVIEW_CHECKLIST.md`](docs/REVIEW_CHECKLIST.md).
+- Each detail sheet was rebuilt blind and gave the same part, or you have told the person which sheet did not and why.
 - Item numbers, quantities and names in the parts list agree with `inspect`.
 - The person has the combined PDF, the ZIP with single sheets, and a short list of what they still have to decide
   (materials, finishes, inferred threads, tolerances).
@@ -74,5 +77,7 @@ Exit codes of `draw`: `0` clean, `1` drawn but with errors to fix, `2` could not
 - Tests: `pip install -r requirements-dev.txt`, then `python -m pytest -q`. They take about a minute. Add a case for
   every drawing bug you fix.
 - After a layout change, redraw both files in `examples/` and look at them. Tests do not see ugliness.
+- `tests/readings.py` holds what a person read from the sheets of the examples. When `test_the_sheets_say_enough` fails, a size has gone from
+  a sheet: find out why before you touch the reading.
 - After a change to `features.py` or `loader.py`, compare a drawing with its model: every feature has a size or is named in
   `no_size`, and every part is at its place.
