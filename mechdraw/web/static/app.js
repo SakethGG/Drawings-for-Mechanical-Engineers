@@ -2,6 +2,7 @@
 import { createReview } from './review.js';
 import { createRebuild } from './rebuild.js';
 import { createService } from './service.js';
+import { createEditor } from './edit.js';
 const $ = s => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
   const n = document.createElement(tag);
@@ -41,20 +42,24 @@ function show(name) {
     li.classList.toggle('on', i === step); li.classList.toggle('past', i < step);
     if (i === step) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
   });
+  bar(name);
+}
+function bar(name = [...document.querySelectorAll('.screen')].find(s => !s.hidden)?.id) {
   $('#bar-actions').replaceChildren(...{
     setup: () => [el('button', { class: 'btn quiet', onclick: home }, 'New file'), S.job.result && el('button', { class: 'btn quiet', onclick: () => openSheets() }, 'Back to drawings')].filter(Boolean),
     sheets: () => {
+      if (Edit.on) return Edit.actions();
       const r = S.job.result;
-      return [el('button', { class: 'btn quiet', onclick: () => openSetup() }, 'Change options'),
+      return [el('button', { class: 'btn quiet', onclick: () => openSetup() }, 'Change options'), el('button', { class: 'btn', onclick: Edit.enter }, 'Edit drawings'),
         el('a', { class: 'btn quiet', href: file(r.zip, true) }, 'Everything (ZIP)'),
         el('a', { class: 'btn main', href: file(r.set_pdf, true) }, 'Download set (PDF)')];
     },
   }[name]?.() || []);
 }
-function home() { location.hash = ''; S.job = null; S.page = 0; S.parts = {}; $('#file').value = ''; show('upload'); }
+function home() { if (!Edit.leave()) return; location.hash = ''; S.job = null; S.page = 0; S.parts = {}; $('#file').value = ''; show('upload'); }
 const file = (path, dl) => `api/jobs/${S.job.id}/files/${path.split('/').map(encodeURIComponent).join('/')}?v=${Math.round((S.job.result?.stamp || 0))}${dl ? '&download=true' : ''}`;
 
-const BUSY = { queued: 'In the queue', reading: 'Reading the assembly', drawing: 'Drawing the set', reviewing: 'The AI model is reviewing the set',
+const BUSY = { queued: 'In the queue', reading: 'Reading the assembly', drawing: 'Drawing the set', reviewing: 'The AI model is reviewing the set', redrawing: 'Drawing this sheet again',
   rebuilding: 'An AI model is building the parts again from the sheets', comparing: 'Comparing what was built with the model' };
 async function follow() {
   clearTimeout(follow.t);
@@ -286,6 +291,7 @@ const sheet = () => S.job.result.sheets[S.page];
 const label = s => s.kind === 'assembly' ? 'ASSEMBLY' : s.kind === 'exploded' ? 'EXPLODED' + (s.title.includes(', ') ? ': ' + s.title.split(', ').slice(1).join(', ') : ' VIEW') : s.title;
 const findings = r => S.job.result.qa.filter(f => r ? f.page === r.page : f.page == null);
 
+const Edit = createEditor({ S, el, api, toast, guard, follow, service: Service, V, fit, bar, refresh: async page => { S.page = page; openSheets(); await Edit.opened; } });
 function openSheets() {
   const r = S.job.result;
   r.stamp ??= Date.now();
@@ -308,6 +314,7 @@ function go(i) {
   img.classList.remove('in');
   img.alt = `Sheet ${s.page}: ${s.number} ${s.title}`;
   img.src = file(s.files.svg);
+  if (Edit.ready) Edit.turn();
   $('#pos').textContent = `${s.page} of ${r.sheets.length}`;
   $('#files').replaceChildren(...['pdf', 'dxf', 'svg', 'png'].filter(k => s.files[k]).map(k => el('a', { href: file(s.files[k], true), title: `Download this sheet as ${k.toUpperCase()}` }, k.toUpperCase())));
   checks();
@@ -325,7 +332,7 @@ function checks() {
     el('div', { class: 'verdict ' + (sum.errors ? 'bad' : 'ok') }, el('b', {}, sum.errors ? count(sum.errors, 'error') : 'No errors'), el('span', {}, `${count(sum.sheets, 'sheet')} checked, ${count(sum.warnings, 'warning')}`)),
     el('h3', {}, `${s.number} ${s.kind === 'part' ? s.title : label(s)}`),
     el('dl', {}, ...[['Sheet', s.size], ['Scale', s.scale], s.dimensions && ['Dimensions', s.dimensions], s.datums.length && ['Datums', [...new Set(s.datums)].sort().join(', ')],
-      s.part && ['Rebuilt', Rebuild.label(s.part)]].filter(Boolean).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, String(v))])),
+      s.part && ['Rebuilt', Rebuild.label(s.part)], Object.keys(s.by_hand || {}).length && ['By hand', Object.entries(s.by_hand).map(([k, n]) => `${n} ${k}`).join(', ')]].filter(Boolean).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, String(v))])),
     mine.length ? el('ul', {}, ...mine.map(item)) : el('p', { class: 'hint' }, 'Nothing to report on this sheet.'),
     ...(all.length ? [el('h3', {}, 'Whole set'), el('ul', {}, ...all.map(item))] : []),
     r.qa.some(f => f.rule === 'material') ? el('button', { class: 'btn quiet', onclick: () => openSetup() }, 'Fill in materials') : null,
@@ -333,9 +340,11 @@ function checks() {
   ].filter(Boolean));
 }
 function place() {
-  const i = $('#page');
-  i.style.width = V.w * V.s + 'px'; i.style.height = V.h * V.s + 'px';
-  i.style.transform = `translate(${V.x}px, ${V.y}px)`;
+  for (const i of [$('#page'), $('#ink')]) if (i) {
+    i.style.width = V.w * V.s + 'px'; i.style.height = V.h * V.s + 'px';
+    i.style.transform = `translate(${V.x}px, ${V.y}px)`;
+  }
+  Edit.scaled();
   $('#zoom').textContent = Math.round(V.s / V.fit * 100) + '%';
 }
 function fit() {
@@ -374,10 +383,10 @@ function wire() {
   $('#zin').addEventListener('click', () => zoom(1.4)); $('#zout').addEventListener('click', () => zoom(1 / 1.4)); $('#fit').addEventListener('click', fit);
   const v = $('#view'), fingers = new Map();
   v.addEventListener('wheel', e => { e.preventDefault(); const b = v.getBoundingClientRect(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX - b.left, e.clientY - b.top); }, { passive: false });
-  v.addEventListener('pointerdown', e => { v.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); v.classList.add('drag'); });
+  v.addEventListener('pointerdown', e => { v.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); if (!(Edit.on && fingers.size === 1 && Edit.down(e))) v.classList.add('drag'); });
   v.addEventListener('pointermove', e => {
     const p = fingers.get(e.pointerId);
-    if (!p) return;
+    if (Edit.on && fingers.size < 2 && Edit.move(e, !!p) || !p) return;
     if (fingers.size === 1) { V.x += e.clientX - p[0]; V.y += e.clientY - p[1]; place(); }
     else {                                              // pinch
       const q = [...fingers].find(([k]) => k !== e.pointerId)[1], b = v.getBoundingClientRect();
@@ -386,10 +395,11 @@ function wire() {
     }
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
   });
-  for (const t of ['pointerup', 'pointercancel']) v.addEventListener(t, e => { fingers.delete(e.pointerId); if (!fingers.size) v.classList.remove('drag'); });
-  v.addEventListener('dblclick', e => { const b = v.getBoundingClientRect(); V.s > V.fit * 1.05 ? fit() : zoom(3, e.clientX - b.left, e.clientY - b.top); });
+  for (const t of ['pointerup', 'pointercancel']) v.addEventListener(t, e => { if (Edit.on && fingers.size === 1) Edit.up(e); fingers.delete(e.pointerId); if (!fingers.size) v.classList.remove('drag'); });
+  v.addEventListener('dblclick', e => { if (Edit.on) return; const b = v.getBoundingClientRect(); V.s > V.fit * 1.05 ? fit() : zoom(3, e.clientX - b.left, e.clientY - b.top); });
   addEventListener('resize', () => { if (!$('#sheets').hidden) fit(); });
   addEventListener('keydown', e => {
+    if (!$('#sheets').hidden && Edit.ready && Edit.key(e)) return;
     if ($('#sheets').hidden || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.ctrlKey || e.metaKey) return;
     const f = { ArrowLeft: () => go(S.page - 1), ArrowRight: () => go(S.page + 1), '+': () => zoom(1.4), '=': () => zoom(1.4), '-': () => zoom(1 / 1.4), 0: fit }[e.key];
     if (f) { e.preventDefault(); f(); }
@@ -398,7 +408,7 @@ function wire() {
   // An AI tool in a terminal works next to this page, so look for news while one of its panels is open.
   setInterval(async () => {
     const box = $('#' + S.tab), at = document.activeElement;
-    if (S.tab === 'checks' || document.hidden || $('#sheets').hidden || S.job?.state !== 'done' || box.contains(at) && /INPUT|TEXTAREA|SELECT/.test(at.tagName) && at.type !== 'radio') return;
+    if (S.tab === 'checks' || Edit.on || document.hidden || $('#sheets').hidden || S.job?.state !== 'done' || box.contains(at) && /INPUT|TEXTAREA|SELECT/.test(at.tagName) && at.type !== 'radio') return;
     const id = S.job.id, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     try {
       const j = await api('jobs/' + id);
@@ -413,6 +423,7 @@ const route = guard(async () => {
   const id = /job=([\w-]{16})/.exec(location.hash)?.[1];
   if (!id) return show('upload');
   if (S.job?.id === id) return;
+  if (!Edit.leave()) { location.hash = 'job=' + S.job.id; return; }
   S.job = { id }; await follow();
 });
 

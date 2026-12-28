@@ -123,3 +123,50 @@ def test_stop_and_delete(web):
     j = web.post(f"/api/jobs/{jid}/cancel").json()
     assert j["state"] == "ready" and j["error"] == "Cancelled" and "result" not in j
     assert web.delete(f"/api/jobs/{jid}").status_code == 204 and web.get(f"/api/jobs/{jid}").status_code == 404
+
+
+def test_a_sheet_is_changed_on_the_page(web, job):
+    base, page = f"/api/jobs/{job['id']}", next(s["page"] for s in job["result"]["sheets"] if s["part"] == "P002")
+    assert web.get(base).json()["editable"]
+    o = web.get(f"{base}/sheets/{page}").json()
+    size = next(i for i in o["state"]["items"] if i["kind"] == "linear")
+    assert o["key"] == "P002" and size["may"] == ["move", "gone", "before", "after", "tol", "ref"] and "value" not in o and o["views"][0]["places"]["points"]
+    t = web.post(f"{base}/sheets/{page}/try", json={"change": {"changes": {size["id"]: {"before": "2X"}}}, "options": {"company": "Other works"}}).json()
+    assert f"2X {size['text']}" in next(i for i in t["items"] if i["id"] == size["id"])["svg"] and "Other works" in next(i for i in t["items"] if i["kind"] == "title")["svg"]
+    svg = lambda j: web.get(f"{base}/files/{j['result']['sheets'][page - 1]['files']['svg']}").text
+    assert "2X " + size["text"] not in svg(job)                                               # a try writes nothing
+    for bad in ([], {"x": {}}, {"change": []}, {"options": {"units": "in"}}, {"options": {"parts": {"P002": []}}}, {"options": {"company": 5}}, {"options": {"parts": {"P002": {"plan": "x"}}}}, {"change": {"added": [{"kind": "line"}]}}):
+        r = web.post(f"{base}/sheets/{page}/try", json=bad)
+        assert r.status_code == 422 and len(r.json()["detail"]) > 10, bad
+    assert web.get(f"{base}/sheets/99").status_code == 422 and web.post(f"{base}/edits", json={"sheets": {"P077": {}}}).status_code == 422
+
+    r = web.post(f"{base}/edits", json={"sheets": {"P002": {"changes": {size["id"]: {"before": "2X"}}}}, "options": {"company": "Other works", "parts": {"P002": {"name": "Hard jaw"}}}})
+    j = r.json()
+    row = j["result"]["sheets"][page - 1]
+    assert r.status_code == 200 and j["state"] == "done" and row["title"] == "HARD JAW" and row["by_hand"] == {"reworded": 1} and "2X " + size["text"] in svg(j)
+    assert j["options"]["parts"]["P002"] == {"material": "BRASS", "name": "Hard jaw"} and j["options"]["company"] == "Other works"
+    assert web.get(f"{base}/sheets/{page}").json()["change"]["changes"][size["id"]] == {"before": "2X"}
+
+    # other views: only this sheet is drawn again, and the change is still on it
+    assert web.post(f"{base}/sheets/1/plan", json={"plan": {"views": ["top"]}}).status_code == 422       # the assembly has no such plan
+    assert web.post(f"{base}/sheets/{page}/plan", json={"plan": {"views": ["inside"]}}).status_code == 422
+    assert web.post(f"{base}/sheets/{page}/plan", json={"plan": {"section": {"view": "top", "at": 9999}}}).status_code == 202
+    before = svg(j)
+    j = wait(web, job["id"], "done")
+    assert "does not cut the part" in j["error"] and svg(j) == before and "plan" not in j["options"]["parts"]["P002"]         # the set is still the old one
+    assert web.post(f"{base}/sheets/{page}/plan", json={"plan": {"section": False, "views": ["top", "right"]}}).status_code == 202
+    j = wait(web, job["id"], "done")
+    assert not j["error"] and j["options"]["parts"]["P002"]["plan"] == {"section": False, "views": ["top", "right"]} and j["result"]["sheets"][page - 1]["by_hand"] == {"reworded": 1}
+    assert len(j["result"]["sheets"]) == 3 and "2X " + size["text"] in svg(j)
+
+    # drawing the whole set again keeps the change as well
+    assert web.post(f"{base}/draw", json=j["options"]).status_code == 202
+    j = wait(web, job["id"], "done")
+    assert j["result"]["sheets"][page - 1]["by_hand"] == {"reworded": 1} and "2X " + size["text"] in svg(j)
+
+    # a set from before the editor has no stored sheets
+    import mechdraw.web.app as app
+    (app.DATA / job["id"] / "out" / "sheets.json.gz").unlink()
+    assert not web.get(base).json()["editable"]
+    r = web.get(f"{base}/sheets/{page}")
+    assert r.status_code == 422 and "Draw it again" in r.json()["detail"]

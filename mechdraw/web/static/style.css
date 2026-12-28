@@ -1,5 +1,6 @@
 /* A light drawing office: pale blue-grey ground, white paper, orange for actions. --go fills, --mark draws lines. */
 @font-face { font-family: "Share Tech"; src: url(fonts/ShareTech-Regular.ttf); font-display: swap; }
+@font-face { font-family: ShareTech; src: url(fonts/ShareTech-Regular.ttf); }      /* the name that the sheets use */
 :root {
   --bg: #e8eef3; --bg2: #f2f6f9; --panel: #fbfcfe; --raise: #dce8f1; --field: #fff; --line: #b4c4d1; --soft: #d8e2ea; --hover: #0a62a30d;
   --text: #10202f; --text2: #33475a; --muted: #50657a; --ink: #0a62a3; --go: #ee7a2b; --go2: #ff9650; --mark: #d1580f;
@@ -278,6 +279,45 @@ dt { color: var(--muted); } dd { margin: 0; }
 .edit .btn { padding: 3px 11px; font-size: 14px; } .edit small { flex: 1 1 100%; }
 .print { position: sticky; bottom: -16px; margin: 0 -16px -16px; padding: 12px 16px; background: var(--bg2); border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
+/* changing a sheet by hand */
+.tools.add, #edit { display: none; }
+.editing .tools.add, .editing #edit { display: flex; }
+.editing:not(.old) #page, .editing.old .tools.add, .editing .side-tabs, .editing .checks:not(#edit), .editing #files, .editing .tools hr:last-of-type { display: none; }
+.tools.add { top: 14px; bottom: auto; gap: 2px; padding: 4px 6px; }
+.tools.add button { display: flex; align-items: center; gap: 6px; font: 15px var(--draft); padding: 0 9px; }
+.tools.add svg { width: 19px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.tools.add button[aria-pressed=true] { background: var(--raise); box-shadow: inset 0 -2px var(--mark); }
+#edit-tip { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); padding: 4px 12px; border-radius: 4px; background: #10202f; color: #fff; font-size: 14px; pointer-events: none; max-width: 90%; }
+#ink { position: absolute; left: 0; top: 0; background: #fff; box-shadow: var(--lift); user-select: none; -webkit-user-select: none; }
+.view.aim { cursor: crosshair; } .editing .view { outline: 0; }
+#ink g.hot path, #ink g.hot circle { stroke: var(--ink); } #ink g.hot text { fill: var(--ink); }
+#ink g.sel path, #ink g.sel circle { stroke: var(--mark); } #ink g.sel text { fill: var(--mark); }
+#ink g.hot [style*="fill:#000"] { fill: var(--ink) !important; } #ink g.sel [style*="fill:#000"] { fill: var(--mark) !important; }
+#ink .over > * { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: butt; }
+#ink .over .frame { stroke: var(--mark); stroke-width: 1px; stroke-dasharray: 4 3; } #ink .over .frame.hot { stroke: var(--ink); }
+#ink .over .guide { stroke: var(--mark); stroke-width: 1px; stroke-dasharray: 8 4; }
+#ink .over .spot { stroke: var(--mark); stroke-width: 2px; } #ink .over .spot.ring { stroke-width: 4px; opacity: .55; } #ink .over .spot.fixed { stroke: var(--ink); }
+#edit .fields { padding: 0; } #edit textarea { font: 16px/1.45 var(--draft); }
+#edit .signs { display: flex; gap: 4px; margin-bottom: -7px; }
+#edit .signs button { width: 32px; height: 30px; border: 1px solid var(--line); border-radius: 4px; background: var(--field); font: 17px var(--draft); }
+#edit .signs button:hover { border-color: var(--ink); }
+#edit .acts { display: flex; flex-wrap: wrap; gap: 7px; } #edit .acts:empty { display: none; }
+#edit .acts .btn { padding: 5px 12px; }
+#edit .rev, #edit .part { display: flex; gap: 5px; align-items: center; } #edit .rev { flex-wrap: wrap; padding-bottom: 8px; border-bottom: 1px solid var(--soft); }
+#edit .rev input, #edit .part input { flex: 1 1 60%; min-width: 0; background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 5px 8px; font-size: 14px; }
+#edit .rev input:focus, #edit .part input:focus { border-color: var(--ink); outline: 0; }
+#edit .rev .short { flex: 0 1 62px; } #edit .rev .date { flex: 0 1 118px; } #edit .part { display: grid; grid-template-columns: 22px 1fr; padding-bottom: 8px; border-bottom: 1px solid var(--soft); } #edit .part input + input { grid-column: 2; } #edit .part b { font: 15px var(--draft); }
+#edit .rev .x { border: 0; background: none; font-size: 19px; line-height: 1; color: var(--muted); padding: 4px 8px; } #edit .rev .x:hover { color: var(--bad); }
+#edit .list { display: flex; flex-direction: column; gap: 5px; }
+#edit .live { display: flex; flex-direction: column; gap: 11px; border-top: 1px solid var(--line); padding-top: 13px; }
+#edit .live .link, #edit > .link { align-self: flex-start; text-align: left; }
+#edit .wrong { color: var(--bad); font-size: 14px; }
+#edit .back li { padding: 0; display: flex; justify-content: space-between; gap: 12px; } #edit .back li::before { content: none; } #edit .back .link { flex: none; }
+#edit .verdict { padding: 7px 11px; display: flex; align-items: baseline; gap: 9px; } #edit .verdict b { font-size: 17px; }
+#edit .plan { border: 1px solid var(--line); border-radius: 5px; } #edit .plan summary { padding: 9px 13px; font-size: 16px; } #edit .plan .fields { padding: 2px 13px 14px; }
+.ticks { display: flex; flex-wrap: wrap; gap: 4px 16px; } .field .tick { display: flex; gap: 7px; align-items: center; color: var(--text2); margin: 0; }
+.thumb.waits::after { content: "not saved"; position: absolute; left: 6px; bottom: 44px; font: 12px/18px var(--draft); padding: 0 6px; border-radius: 3px; background: var(--go); color: #1b0d03; }
+
 #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #10202f; color: #fff; border-left: 5px solid var(--go); padding: 13px 20px; border-radius: 4px; max-width: min(600px, 90vw); box-shadow: var(--lift); z-index: 9; }
 ::-webkit-scrollbar { width: 11px; height: 11px; } ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 6px; border: 2px solid var(--bg2); } ::-webkit-scrollbar-track { background: transparent; }
 
@@ -295,6 +335,7 @@ dt { color: var(--muted); } dd { margin: 0; }
   .steps { display: none; } .bar-actions { margin-left: auto; }
 }
 @media (max-width: 640px) {
+  .tools.add { width: auto; top: 6px; bottom: auto; } .tools.add button span { display: none; } #edit-tip { top: 54px; width: max-content; }
   .bar { height: auto; flex-wrap: wrap; padding: 10px 14px; gap: 8px 14px; } .btn { padding: 6px 9px; font-size: 14px; }
   .bar-actions { flex-wrap: wrap; gap: 6px; min-width: 0; }
   .bar-actions:has(.main) { flex: 1 1 100%; } .bar-actions:has(.main) .btn { flex: 1 1 auto; padding: 6px 7px; text-align: center; }

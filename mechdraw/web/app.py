@@ -1,4 +1,4 @@
-"""Web interface: upload a STEP file, choose options, watch the progress, browse and download the set, let an AI model
+"""Web interface: upload a STEP file, choose options, watch the progress, browse, change and download the set, let an AI model
 build the parts again from their sheets, let it review the set, and decide about what it suggests.
 
 Every job is a folder (input.step, parts.json, model.json.gz, options.json, out/, job.json), so results survive
@@ -30,7 +30,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import __version__, approval, rebuild
+from .. import __version__, approval, edit, rebuild
 from ..ai.providers import OWN_ADDRESS, PROVIDERS, AIError, connect
 from ..standards import ANSI_SERIES, DENSITY, ISO_SERIES, SCALES, SHEETS, Options, scale_text
 from . import keys
@@ -45,8 +45,9 @@ READ_LIMIT = float(os.environ.get("MECHDRAW_READ_SECONDS", "600"))
 DRAW_LIMIT = float(os.environ.get("MECHDRAW_DRAW_SECONDS", "3600"))
 EXAMPLES = {"bearing_unit": ("Bearing unit", ROOT / "examples" / "bearing_unit.step"),
             "bracket_vise": ("Bracket and clamp jaw", ROOT / "examples" / "bracket_vise.step")}
-KEPT = (approval.FILE, rebuild.FILE)                     # outlive the drawings: what was decided, and which sheets were tested
-ON_A_SET = {"review": "reviewing", "rebuild": "rebuilding", "compare": "comparing"}     # tasks on a finished set, which stays whatever happens
+KEPT = (approval.FILE, rebuild.FILE, edit.FILE)          # outlive the drawings: what was decided, which sheets were tested, and what was changed by hand
+ON_A_SET = {"review": "reviewing", "rebuild": "rebuilding", "compare": "comparing", "sheet": "redrawing"}     # tasks on a finished set, which stays whatever happens
+NEXT = "options.next.json"                               # options that become the ones of the job when the drawing has worked
 JOB_ID = re.compile(r"[A-Za-z0-9_-]{16}")
 PROGRESS = re.compile(r"\s*(\d+)%\s+(.*)")
 SLOTS = asyncio.Semaphore(int(os.environ.get("MECHDRAW_JOBS", "1")))
@@ -133,7 +134,8 @@ def kill(p):
 
 
 async def run(jid, kind, ai=None):
-    """kind: read, draw or one of ON_A_SET. ai: the choices for a review or a rebuild, with the key. It goes to the child process only, by its environment."""
+    """kind: read, draw or one of ON_A_SET. ai: the choices for a review or a rebuild, with the key. It goes to the child process only, by its environment.
+    For a single sheet it holds the part."""
     d = DATA / jid
     try:
         async with SLOTS:
@@ -148,16 +150,19 @@ async def run(jid, kind, ai=None):
             elif kind in ON_A_SET:
                 save(d, state=ON_A_SET[kind], progress=0.01, message="Starting")
                 args = {"review": ["review", model, "-o", out, "-c", options, "--name", name], "rebuild": ["rebuild", model, "-o", out],
-                        "compare": ["rebuild", model, "-o", out, "--hand-in", str(readers_of(jid)), "--by", "Your own AI tool"]}[kind]
+                        "compare": ["rebuild", model, "-o", out, "--hand-in", str(readers_of(jid)), "--by", "Your own AI tool"],
+                        "sheet": ["draw", model, "-o", out, "-c", str(d / NEXT), "--name", name, "--keep", "--only", (ai or {}).get("part", "")]}[kind]
                 more = [f"--{k}={ai[v]}" for k, v in (("provider", "provider"), ("model", "model"), ("base-url", "base_url"), ("note", "note")) if ai.get(v)] if ai else []
                 started = time.time() - 2
                 code, err = await child(jid, ["mechdraw", *args, *more, *(f"--part={p}" for p in (ai or {}).get("parts") or ())],
-                                        REVIEW_LIMIT, {PROVIDERS[ai["provider"]]["env"]: ai["key"]} if ai and ai["key"] else None)
+                                        DRAW_LIMIT if kind == "sheet" else REVIEW_LIMIT, {PROVIDERS[ai["provider"]]["env"]: ai["key"]} if ai and ai.get("key") else None)
                 if not d.exists() or jid in CANCELLED:
                     return
-                found = d / "out" / rebuild.FILE
+                found = d / "out" / ("manifest.json" if kind == "sheet" else rebuild.FILE)
                 if not (code == 0 or kind != "review" and code == 1 and found.is_file() and found.stat().st_mtime > started):      # 1: a sheet gave another part
                     err = err or "It stopped. See log.txt in the job folder."
+                elif kind == "sheet":                    # the sheet is there, so its plan holds from now on
+                    (d / NEXT).replace(d / "options.json")
                 save(d, state="done", progress=1, message="", error=err)         # the drawings are still there
                 return
             else:
@@ -299,6 +304,7 @@ def status(jid: str):
     for key, f in (("model", d / "parts.json"), ("result", d / "out" / "manifest.json"), ("options", d / "options.json")):
         if f.exists() and not (key == "result" and j["state"] != "done"):
             j[key] = json.loads(f.read_text(encoding="utf-8"))
+    j["editable"] = "result" in j and edit.editable(d / "out")
     j["outdated"] = "result" in j and approval.outdated(j["result"])
     if "result" in j and (d / "out" / approval.FILE).is_file():
         j["review"] = shown(approval.load(d / "out"), j["result"])
@@ -352,6 +358,9 @@ def redraw(jid, d, options):
 def cancel(jid: str):
     d = folder(jid)
     if jid in RUNNING:
+        j = read(d)
+        if j.get("task") in ("sheet", "edit") and j.get("progress", 0) > 0.8:
+            raise HTTPException(409, "The files are being written. This takes a moment only")
         CANCELLED.add(jid)
         kill(RUNNING.get(jid))
         save(d, message="", state="done" if read(d).get("task") in ON_A_SET else "ready" if (d / "parts.json").exists() else "failed", progress=0, error="Cancelled")
@@ -366,6 +375,98 @@ def delete(jid: str):
         kill(RUNNING.get(jid))
     (d / "job.json").unlink(missing_ok=True)
     remove(d)
+
+
+# ------------------------------------------------------------ changes by hand
+def set_of(jid):
+    """The folder of a finished set that nothing is working on."""
+    d = folder(jid)
+    if jid in RUNNING:
+        raise HTTPException(409, "This job is still running")
+    if not (d / "out" / "manifest.json").is_file():
+        raise HTTPException(409, "Draw the set first")
+    return d
+
+
+async def changes_of(request, *keys):
+    raw = await request.body()
+    try:
+        b = json.loads(raw or b"{}") if len(raw) <= 1 << 21 else None
+    except ValueError:
+        b = None
+    if not isinstance(b, dict) or set(b) - set(keys) or any(not isinstance(v, dict) for v in b.values()):
+        raise HTTPException(422, "The request cannot be read")
+    return b
+
+
+def told(fn, *args):
+    try:
+        return fn(*args)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/jobs/{jid}/sheets/{page}")
+def open_sheet(jid: str, page: int):
+    """One sheet in pieces that can be picked up."""
+    from . import editor
+    return told(editor.opened, set_of(jid) / "out", page)
+
+
+@app.post("/api/jobs/{jid}/sheets/{page}/try")
+async def try_sheet(jid: str, page: int, request: Request):
+    """The same pieces with these changes: {"change": {"changes": {}, "added": []}, "options": {}}. Nothing is saved."""
+    from . import editor
+    d, b = set_of(jid), await changes_of(request, "change", "options")
+    return await run_in_threadpool(told, editor.tried, d / "out", page, b.get("change") or {}, b.get("options"))
+
+
+@app.post("/api/jobs/{jid}/edits")
+async def save_edits(jid: str, request: Request):
+    """Writes the set with these changes: {"sheets": {key: change}, "options": {}}. Sheets that are not named keep the changes that they have."""
+    from . import editor
+    d, b = set_of(jid), await changes_of(request, "sheets", "options")
+    edits, options = await run_in_threadpool(told, editor.draft, d / "out", b.get("sheets") or {}, b.get("options"))
+    if jid in RUNNING:
+        raise HTTPException(409, "This job is still running")
+    RUNNING[jid] = None
+    try:
+        (d / NEXT).write_text(json.dumps(options, indent=2), encoding="utf-8")
+        (d / "edits.next.json").write_text(json.dumps(edits, ensure_ascii=False), encoding="utf-8")
+        before = (d / "out" / "manifest.json").stat().st_mtime_ns
+        code, err = await child(jid, ["mechdraw", "edit", str(d / "out"), "--changes", str(d / "edits.next.json"), "-c", str(d / NEXT)], DRAW_LIMIT)
+        if code not in (0, 1) or (d / "out" / "manifest.json").stat().st_mtime_ns == before:
+            raise HTTPException(500, err or "The changes could not be written. See log.txt in the job folder.")
+        (d / NEXT).replace(d / "options.json")
+        (d / "edits.next.json").unlink(missing_ok=True)
+        save(d, state="done", task="edit", progress=1, message="", error="")
+    finally:
+        RUNNING.pop(jid, None)
+    return await run_in_threadpool(status, jid)
+
+
+PLANNED = ("views", "section", "scale", "auxiliary", "front", "up")
+
+
+@app.post("/api/jobs/{jid}/sheets/{page}/plan", status_code=202)
+async def plan_sheet(jid: str, page: int, request: Request):
+    """Draws one detail sheet again with other views, another scale or section: {"plan": {"views": ["top"], "scale": null}}. null: automatic again."""
+    d, b = set_of(jid), await changes_of(request, "plan")
+    man = json.loads((d / "out" / "manifest.json").read_text(encoding="utf-8"))
+    row = next((s for s in man["sheets"] if s["page"] == page and s.get("part")), None)
+    if not row or not edit.editable(d / "out"):
+        raise HTTPException(422, "Only a detail sheet has a plan of its own")
+    plan = b.get("plan") or {}
+    if set(plan) - set(PLANNED):
+        raise HTTPException(422, f"This can be planned here: {', '.join(PLANNED)}")
+    options = man["options"]
+    own = options["parts"].setdefault(row["part"], {})
+    own["plan"] = {k: v for k, v in ((own.get("plan") or {}) | plan).items() if v is not None}
+    told(Options.from_dict, options)
+    (d / NEXT).write_text(json.dumps(options, indent=2), encoding="utf-8")
+    save(d, state="queued", task="sheet", progress=0, message="Waiting for a free slot", error="")
+    start(jid, "sheet", dict(part=row["part"]))
+    return JSONResponse(status(jid), 202)
 
 
 # ------------------------------------------------- AI: rebuild and review
