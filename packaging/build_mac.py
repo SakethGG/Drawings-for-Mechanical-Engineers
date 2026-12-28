@@ -1,0 +1,174 @@
+"""Builds dist/Mechdraw.app and a disk image of it, on a Mac and for Macs with the same kind of processor.
+
+    python packaging/build_mac.py            needs uv (https://docs.astral.sh/uv) and the command line tools of Xcode
+
+The application holds a complete Python of its own, the packages of requirements.lock and the sources as they are, so it draws exactly what the sources draw:
+Mechdraw.app/Contents/MacOS/Mechdraw          the program, see launcher.c
+                     Resources/python         Python with all packages
+                     Resources/app            mechdraw, examples, docs and the skill
+Nothing writes into it when it runs. See docs/APP.md.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+PYTHON = "3.13.18"
+SOURCES = ("mechdraw", "examples", "docs", ".claude/skills", "AGENTS.md", "CLAUDE.md", "THIRD_PARTY_NOTICES.md", "requirements.txt")
+SPARE = ("lib/python3.13/test", "lib/python3.13/idlelib", "lib/python3.13/tkinter", "lib/python3.13/turtledemo", "lib/python3.13/turtle.py", "lib/python3.13/ensurepip",
+         "lib/python3.13/lib-dynload/_tkinter*", "lib/python3.13/config-*", "lib/tcl*", "lib/tk*", "lib/itcl*", "lib/thread*", "lib/libtcl*", "lib/libpython*.tbd*",
+         "lib/pkgconfig", "include", "share", "bin/idle*", "bin/pip*", "bin/pydoc*", "bin/python*-config", "lib/python3.13/site-packages/pip", "lib/python3.13/site-packages/pip-*",
+         "lib/python3.13/site-packages/numba/tests", "lib/python3.13/site-packages/numba/cuda/tests", "lib/python3.13/site-packages/llvmlite/tests",
+         "lib/python3.13/site-packages/shapely/tests", "lib/python3.13/site-packages/numpy/*/tests", "lib/python3.13/site-packages/numpy/tests", "lib/python3.13/site-packages/bin")
+START = '''"""Runs at every start of this Python: it must not write into the application, because that would break its signature."""
+import os
+import sys
+
+sys.dont_write_bytecode = True
+os.environ.setdefault("NUMBA_CACHE_DIR", os.path.expanduser("~/Library/Caches/Mechdraw/numba"))
+'''
+
+
+def run(*cmd, **kw):
+    r = subprocess.run([str(c) for c in cmd], text=True, capture_output=True, **kw)
+    if r.returncode:
+        sys.exit(f"Failed: {' '.join(map(str, cmd))}\n{r.stdout[-3000:]}{r.stderr[-3000:]}")
+    return r.stdout
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def python(work, to):
+    """A Python that runs from any folder, without the parts that a program without a terminal does not need."""
+    run("uv", "python", "install", PYTHON, "--install-dir", work / "python", "--no-bin")
+    src = next(p for p in (work / "python").glob(f"cpython-{PYTHON}-macos-*") if not p.is_symlink())
+    shutil.copytree(src, to, symlinks=True)
+    return to / "bin" / "python3.13"
+
+
+def strip(to):
+    for pattern in SPARE:
+        for p in to.glob(pattern):
+            shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
+
+
+def binaries(top):
+    for p in sorted(top.rglob("*")):
+        if p.is_file() and not p.is_symlink():
+            with open(p, "rb") as f:
+                if f.read(4) in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+                    yield p
+
+
+def oldest_system(files):
+    """The first macOS on which every part runs."""
+    found = {tuple(map(int, v.split("."))) for v in re.findall(r"minos (\d+\.\d+)", run("otool", "-arch", os.uname().machine, "-l", *files))}
+    return ".".join(map(str, max(found)))
+
+
+def build(out, work):
+    version = re.search(r'__version__ = "([^"]+)"', (ROOT / "mechdraw" / "__init__.py").read_text(encoding="utf-8"))[1]
+    app = out / "Mechdraw.app"
+    if app.exists():
+        shutil.rmtree(app)
+    inside, res = app / "Contents", app / "Contents" / "Resources"
+    (inside / "MacOS").mkdir(parents=True)
+    res.mkdir()
+
+    say("Python")
+    exe = python(work, res / "python")
+    lib = res / "python" / "lib" / "libpython3.13.dylib"
+    run("install_name_tool", "-id", "@rpath/libpython3.13.dylib", lib)
+    say("The program")
+    run("clang", "-O2", "-Wall", "-mmacosx-version-min=11.0", "-I", res / "python" / "include" / "python3.13", HERE / "launcher.c", "-L", lib.parent, "-lpython3.13",
+        "-Wl,-rpath,@executable_path/../Resources/python/lib", "-o", inside / "MacOS" / "Mechdraw")
+    say("Packages")
+    run("uv", "pip", "install", "--python", exe, "--break-system-packages", "--require-hashes", "--no-deps", "--link-mode", "copy", "-r", HERE / "requirements.lock")
+    strip(res / "python")
+    for p in (res / "python" / "bin").iterdir():         # commands of the packages, with the path of this computer in them
+        if not p.name.startswith("python"):
+            p.unlink()
+
+    say("Mechdraw")
+    for name in SOURCES:
+        src, dst = ROOT / name, res / "app" / name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", ".*"))
+        else:
+            shutil.copyfile(src, dst)
+    site = res / "python" / "lib" / "python3.13" / "site-packages"
+    (site / "mechdraw.pth").write_text("../../../../app\n", encoding="utf-8")
+    (site / "sitecustomize.py").write_text(START, encoding="utf-8")
+    for p in list(res.rglob("__pycache__")):
+        shutil.rmtree(p)
+    # Compiled files without a time stamp: a copy of the application has new dates, and Python would write the others again, into the signed application
+    run(exe, "-B", "-m", "compileall", "-q", "-f", "-j", "0", "--invalidation-mode", "unchecked-hash", "-s", res, res / "python" / "lib" / "python3.13", res / "app" / "mechdraw")
+    stamped = [p for p in res.rglob("*.pyc") if p.read_bytes()[4:8] != b"\x01\0\0\0"]
+    if stamped:
+        sys.exit(f"Compiled with a time stamp: {', '.join(map(str, stamped[:5]))}")
+
+    run(exe, "-B", HERE / "icon.py", res / "Mechdraw.icns")
+    parts = list(binaries(app))
+    system = oldest_system(parts)
+    (inside / "Info.plist").write_bytes(plistlib.dumps(dict(
+        CFBundleName="Mechdraw", CFBundleDisplayName="Mechdraw", CFBundleIdentifier="app.mechdraw", CFBundleExecutable="Mechdraw", CFBundleIconFile="Mechdraw",
+        CFBundlePackageType="APPL", CFBundleShortVersionString=version, CFBundleVersion=version, CFBundleInfoDictionaryVersion="6.0", CFBundleDevelopmentRegion="en",
+        LSMinimumSystemVersion=system, LSApplicationCategoryType="public.app-category.graphics-design", NSHighResolutionCapable=True,
+        NSAppSleepDisabled=True,                         # a long drawing goes on when the window is covered
+        NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True))))
+    say("Signature")
+    run("codesign", "--force", "--sign", "-", *parts)
+    run("codesign", "--force", "--sign", "-", app)
+    run("codesign", "--verify", "--deep", "--strict", app)
+    return app, version, system
+
+
+def image(app, version, work):
+    """The disk image: the application and a link to the folder where it belongs."""
+    to = app.parent / f"Mechdraw-{version}-{'apple-silicon' if os.uname().machine == 'arm64' else 'intel'}.dmg"
+    top = work / "image"
+    shutil.rmtree(top, ignore_errors=True)
+    top.mkdir(parents=True)
+    run("cp", "-Rc", app, top)                           # a clone: takes no room
+    (top / "Applications").symlink_to("/Applications")
+    to.unlink(missing_ok=True)
+    run("hdiutil", "create", "-volname", "Mechdraw", "-srcfolder", top, "-fs", "HFS+", "-format", "ULMO", to)
+    shutil.rmtree(top)
+    return to
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Build Mechdraw.app")
+    ap.add_argument("-o", "--out", type=Path, default=ROOT / "dist")
+    ap.add_argument("--no-image", action="store_true", help="only the application, no disk image")
+    a = ap.parse_args()
+    if sys.platform != "darwin":
+        sys.exit("The Mac application can only be built on a Mac")
+    for tool, get in (("uv", "https://docs.astral.sh/uv"), ("clang", "xcode-select --install")):
+        if not shutil.which(tool):
+            sys.exit(f"{tool} is missing: {get}")
+    out = a.out.resolve()
+    work = out / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    app, version, system = build(out, work)
+    size = int(run("du", "-sk", app).split()[0]) / 1024
+    say(f"{app}  {size:.0f} MB, macOS {system} or later")
+    if not a.no_image:
+        say("Disk image")
+        dmg = image(app, version, work)
+        say(f"{dmg}  {dmg.stat().st_size / 1e6:.0f} MB")
+
+
+if __name__ == "__main__":
+    main()

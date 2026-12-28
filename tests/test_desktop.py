@@ -2,6 +2,7 @@
 import importlib
 import json
 import os
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -111,3 +112,16 @@ def test_the_server_inside(tmp_path):
         print(a.thread.is_alive(), b.thread.is_alive())"""
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, cwd=ROOT, env=os.environ | {"MECHDRAW_DATA": str(tmp_path)})
     assert r.stdout.split() == ["True", "True", "True", "False", "False", "False"], r.stderr
+
+
+def test_the_lock_file_holds_every_package():
+    """The application is built from packaging/requirements.lock. A package that is added to requirements.txt has to be added there too."""
+    from packaging.requirements import Requirement
+    name = lambda n: re.sub(r"[-_.]+", "-", n).lower()
+    lock = {name(n): v for n, v in re.findall(r"^([\w.-]+)==([\w.]+)", (ROOT / "packaging" / "requirements.lock").read_text(), re.M)}
+    for file in ("requirements.txt", "packaging/requirements.txt"):
+        for line in (ROOT / file).read_text().splitlines():
+            if line and not line.startswith(("#", "-r")):
+                q = Requirement(line)
+                assert name(q.name) in lock, f"{q.name} is not in the lock file"
+                assert q.specifier.contains(lock[name(q.name)]), f"{q} does not allow {lock[name(q.name)]}"

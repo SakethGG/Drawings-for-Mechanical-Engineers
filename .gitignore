@@ -6,3 +6,6 @@ __pycache__/
 # Mechdraw uploads, job history and generated drawings
 /data/
 /out/
+
+# The application, see docs/APP.md
+/dist/
