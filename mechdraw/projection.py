@@ -499,14 +499,21 @@ def cut_and_project(shape, axis, value, frame, hidden=False, exact=None, mesh_fl
 
 def section(key, shape, axis, value, frame, hidden=False, timeout=60):
     """Full section of a single part, as a Projection with its hatch region."""
-    ok = face_count(shape) <= EXACT_FACES
-    base = (shape, axis, value, frame, hidden)
-    slow = (cut_and_project, (*base, False))
-    pr, pg, _ = run_many([(cut_and_project, (*base, True), *slow) if ok else slow], timeout)[0]
-    if pr is None:
-        raise RuntimeError("the cutting plane misses the part")
-    pr.hatches = [(key, pg)] if pg is not None else []
-    return pr
+    return sections(key, shape, [(axis, value, frame)], hidden, timeout)[0]
+
+
+def sections(key, shape, cuts, hidden=False, timeout=60):
+    """Several sections of one part at the same time. cuts: [(axis, position, frame)]. RuntimeError when one of them fails."""
+    ok, jobs, out = face_count(shape) <= EXACT_FACES, [], []
+    for cut in cuts:
+        slow = (cut_and_project, (shape, *cut, hidden, False))
+        jobs.append((cut_and_project, (shape, *cut, hidden, True), *slow) if ok else slow)
+    for pr, pg, _ in run_many(jobs, timeout) if jobs else ():
+        if pr is None:
+            raise RuntimeError("the cutting plane misses the part")
+        pr.hatches = [(key, pg)] if pg is not None else []
+        out.append(pr)
+    return out
 
 
 def clear_inside(pr, cut):
