@@ -54,8 +54,8 @@ Look along x for left and right, along y for top and bottom, along z for front a
 Answer "good" when the sheet does its job. Most sheets do: change something only when a reader gains from it, and say what.
 Answer "change" with the complete plan. A field that is left empty is planned by the program:
 - front, up: directions of the 3D MODEL, not of the drawing frame. Give both, and leave all other fields empty: the frame turns with them, and you get to see the new sheet.
-- views: exactly these views next to the front view.
-- section: "none" for no section, or "cut" with the view that becomes a section and the position of the cut along the direction in which this view looks.
+- views: exactly these views next to the front view. Left empty, the program adds views by itself for shapes that nothing shows.
+- section: "none" for no section, or "cut" with the view that becomes a section and the position of the cut along the direction in which this view looks. A cut named like front#0 in the plan was added by the program and stands free on the sheet, for a shape that is hidden from all sides. It is only there as long as you leave section empty.
 - datums: A, B, C without a gap, each on a flat face (axis and its position) or on a bore or boss (its diameter). Choose the surfaces that locate the part in the assembly.
 - details: enlarged circles for small features. right and up are coordinates in that view, radius in mm of the part.
 - add_dims: positions that need a dimension, see without_size. skip_dims: positions that need none.
