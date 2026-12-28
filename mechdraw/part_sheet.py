@@ -1126,8 +1126,8 @@ class Dims:
                     rows.append([f"{L}{j}", self.f(d[0]), self.f(d[1]), size])
                     self.rows[(ax, r3(h.c[0]), r3(h.c[1]))] = rows[-1]
                     for q, w in ((a, d[ia]), (b, d[ib])):
-                        view._record(AX[q], abs(w), f"{L}{j}", "table")
-                view._record("Ø", r3(g[0].d), size, "table")
+                        view.dims_out.append(view._entry(AX[q], abs(w), f"{L}{j}", "table"))
+                view.dims_out.append(view._entry("Ø", r3(g[0].d), size, "table"))
                 self.required[("Ø", r3(g[0].d))] = "hole"
                 done.add(k)
             self.tables.append(dict(title=f"HOLE TABLE, {v.upper()} VIEW. X AND Y FROM THE MARKED ORIGIN", rows=rows))
@@ -2520,12 +2520,13 @@ class PartSheet:
                     h=(min(per, len(rows)) + 1) * rh + hh * 1.8)
 
     def _draw_table(self, sh, t, q, h):
-        sh.add(Text(q[0], q[1] + t["h"] - t["hh"], t["title"], t["hh"], role="note"))
-        x, top = q[0], q[1] + t["h"] - t["hh"] * 1.8
-        cols = [(n, w, a) for (n, a), w in zip((("TAG", "middle"), ("X", "end"), ("Y", "end"), ("SIZE", "start")), t["widths"])]
-        for i in range(t["cols"]):
-            table(sh, x, top, cols, t["rows"][i * t["per"]:(i + 1) * t["per"]], t["hh"], t["rh"], name="hole table")
-            x += sum(t["widths"]) + 4
+        with sh.item("holes", "block"):
+            sh.add(Text(q[0], q[1] + t["h"] - t["hh"], t["title"], t["hh"], role="note"))
+            x, top = q[0], q[1] + t["h"] - t["hh"] * 1.8
+            cols = [(n, w, a) for (n, a), w in zip((("TAG", "middle"), ("X", "end"), ("Y", "end"), ("SIZE", "start")), t["widths"])]
+            for i in range(t["cols"]):
+                table(sh, x, top, cols, t["rows"][i * t["per"]:(i + 1) * t["per"]], t["hh"], t["rh"], name="hole table")
+                x += sum(t["widths"]) + 4
 
     # -------------------------------------------------------- fit the sheet
     def build(self, sheet_no=1, sheets=1):

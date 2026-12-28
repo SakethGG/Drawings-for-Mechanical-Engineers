@@ -92,6 +92,11 @@ TB_W, TB_H = 180, 44
 
 def title_block(sh: Sheet, opts, info):
     """info: title, number, material, finish, mass, sheet_no, sheets, kind. Returns the block's rectangle."""
+    with sh.item("title", "title", info=info | dict(date=opts.date or dt.date.today().isoformat())):
+        return _title_block(sh, opts, info)
+
+
+def _title_block(sh, opts, info):
     x1, y0 = sh.frame[2], sh.frame[1]
     x0, y1 = x1 - TB_W, y0 + TB_H
     L = lambda a, b, c, d, k="TABLE": sh.add(Line(x0 + a, y0 + b, x0 + c, y0 + d, k))
@@ -166,15 +171,16 @@ def title_block(sh: Sheet, opts, info):
     return r
 
 
-def revision_block(sh, opts):
-    """Top-right revision history. The first row is always the initial release."""
+def revision_block(sh, opts, rows=None):
+    """Top-right revision history. The first row is always the initial release. rows: [revision, description, date, by], when a person has written them."""
     x1, y1 = sh.frame[2], sh.frame[3]
     cols = [("REV", 9, "middle"), ("DESCRIPTION", 46, "start"), ("DATE", 20, "middle"), ("BY", 15, "middle")]
     w = sum(c[1] for c in cols)
     by = "".join(p[0] for p in opts.drawn_by.split())[:4].upper()
-    rows = [[opts.revision, "INITIAL RELEASE" if opts.revision in ("A", "0", "1", "01", "00", "-") else "SEE CHANGE RECORD",
-             opts.date or dt.date.today().isoformat(), by]]
-    return table(sh, x1 - w, y1, cols, rows, 2.2, 4.6, name="revision block")
+    rows = rows or [[opts.revision, "INITIAL RELEASE" if opts.revision in ("A", "0", "1", "01", "00", "-") else "SEE CHANGE RECORD",
+                     opts.date or dt.date.today().isoformat(), by]]
+    with sh.item("revisions", "revisions", rows=rows):
+        return table(sh, x1 - w, y1, cols, rows, 2.2, 4.6, name="revision block")
 
 
 def table(sh, x, y, cols, rows, h=2.5, row_h=None, up=False, name="table", head=True):
@@ -210,6 +216,15 @@ def bom_columns(width):
     return [(a, w * k, c) for a, w, c in base]
 
 
+PARTS_ROW = 5.6                                          # height of a row of the parts list
+
+
+def parts_list(sh, x, y, rows, up=False):
+    """rows: [item, quantity, part number, name, material]. (x, y) as for `table`."""
+    with sh.item("parts", "parts", x=x, y=y, rows=rows, up=up):
+        return table(sh, x, y, bom_columns(TB_W), rows, 2.5, PARTS_ROW, up=up, name="parts list")
+
+
 FLAG = (2.8, 2.45)               # width and height of the triangle around the number of a flag note, in text heights
 
 
@@ -221,6 +236,11 @@ def flag_symbol(x, y, n, h):
 
 def notes_block(sh, x, ytop, lines, h, width, flags=0):
     """Numbered notes, top-down from (x, ytop). Returns the rectangle used."""
+    with sh.item("notes", "notes", x=x, ytop=ytop, lines=list(lines), h=h, width=width, flags=flags):
+        return _notes_block(sh, x, ytop, lines, h, width, flags)
+
+
+def _notes_block(sh, x, ytop, lines, h, width, flags):
     items, w, H = measure_notes(lines, h, width, flags)
     y = ytop - h * 1.15
     sh.add(Text(x, y, "NOTES", h * 1.15, role="note"))

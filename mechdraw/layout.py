@@ -15,7 +15,10 @@ def translate(v, dx, dy):
 
 def commit(sh, v):
     dx, dy = v.origin
-    sh.add(*(shift(p, dx, dy) for p in v.prims))
+    for p in v.prims:
+        sh.add(shift(p, dx, dy))
+        sh.prims[-1].of = f"{v.name}/{p.of}" if p.of else v.name
+    sh.items += [dict(i, id=f"{v.name}/{i['id']}", view=v.name) for i in v.items]
     sh.views.append(dict(name=v.name, label=v.label, bbox=v.placed, scale=v.s, origin=v.origin,
                          body=(v.body[0] + dx, v.body[1] + dy, v.body[2] + dx, v.body[3] + dy)))
     sh.dims += v.dims_out

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -46,6 +47,7 @@ class Line:
     y2: float
     layer: str = "VISIBLE"
     dash: tuple = None        # its own dash pattern, in mm, instead of the one of the layer
+    of: str = ""              # id of the view, or of the thing in Sheet.items, that it belongs to. All primitives have this
 
 
 def chain(L):
@@ -63,6 +65,7 @@ class Poly:
     layer: str = "VISIBLE"
     closed: bool = False
     fill: str = None
+    of: str = ""
 
 
 @dataclass
@@ -74,6 +77,7 @@ class Arc:
     a1: float = 360
     layer: str = "VISIBLE"
     fill: str = None
+    of: str = ""
 
 
 @dataclass
@@ -85,6 +89,7 @@ class Text:
     anchor: str = "start"     # start | middle | end
     rot: float = 0
     role: str = "text"
+    of: str = ""
 
     def corners(self):
         w = text_width(self.s, self.h)
@@ -101,6 +106,7 @@ class Image:
     w: float
     h: float
     png: bytes
+    of: str = ""
 
 
 def shift(p, dx, dy):
@@ -248,6 +254,18 @@ class Sheet:
     wide: float = 0.5
     scale: float = 1
     size_name: str = ""
+    items: list = field(default_factory=list)        # dicts: id, kind, view, q. What can be moved or changed by hand (edit.py)
 
     def add(self, *prims):
         self.prims.extend(prims)
+
+    @contextmanager
+    def item(self, name, kind, **q):
+        """What is added inside of this block is one thing that can be moved by hand. q: what it is made from, if it can be made again."""
+        n, m = len(self.prims), len(self.blocks)
+        yield
+        have = {i["id"] for i in self.items}
+        i = next(i for i in (name, *(f"{name}~{k}" for k in range(2, 99))) if i not in have)
+        for p in self.prims[n:]:
+            p.of = i
+        self.items.append(dict(id=i, kind=kind, view="", q=q | dict(blocks=self.blocks[m:])))

@@ -13,13 +13,12 @@ import shapely
 from numba import njit
 from shapely.affinity import scale
 
-from .frame import FLAG, flag_symbol
+from . import marks
+from .frame import FLAG
 from .canvas import Arc, Image, Line, Poly, Text, bounds, chain, specks, text_width
+from .marks import ARROW, DATUM_STEM, arrow, arrows_fit, datum_box
 from .projection import hatch_lines, tidy
 from .standards import DIM_FIRST, DIM_LANES, DIM_STEP, DIM_STEP_TIGHT, EXT_GAP, EXT_PAST, SPECK
-
-ARROW = 3.0
-DATUM_STEM = 1.6                                 # stem of a datum symbol that stands on a leader
 
 
 def seg_hit_rect(p, q, r):
@@ -100,6 +99,12 @@ def chords(prims, layers):
     return np.array(out, float).reshape(-1, 4)
 
 
+def _runs(drawn):
+    """The degrees that are True in a list of 360, as [[from, to]]. A run may pass 360."""
+    first = [d for d in range(360) if drawn[d] and not drawn[d - 1]]
+    return [[d, d + next(k for k in range(360) if not drawn[(d + k + 1) % 360])] for d in first]
+
+
 def rects_hit(a, b, pad=0.0):
     return a[0] < b[2] + pad and b[0] < a[2] + pad and a[1] < b[3] + pad and b[1] < a[3] + pad
 
@@ -113,14 +118,6 @@ def fmt(v, opts):
     if "." in s:
         s = s.rstrip("0").rstrip(".")
     return "0" if s in ("-0", "") else s
-
-
-def arrow(x, y, ang, size=ARROW, layer="DIM"):
-    """Filled 1:3 arrowhead with its tip at (x, y), pointing along `ang` radians."""
-    c, s = math.cos(ang), math.sin(ang)
-    w = size / 6
-    return Poly([(x, y), (x - size * c - w * s, y - size * s + w * c), (x - size * c + w * s, y - size * s - w * c)],
-                layer, True, "#000000")
 
 
 class View:
@@ -141,6 +138,7 @@ class View:
         self.marks = []                          # boxes around the arrows of cutting planes: leaders keep off these
         self.slants, self.angles = [], []        # aligned and angular dimensions
         self.center_lines = []                   # (vertical?, position, low, high) of the axes that are drawn already
+        self.items = []                          # the marks, with the numbers they are made from: see marks.py
         self.near = None                         # for a view that is placed freely: (view, point there) it belongs to
         self._edges = None
         b = proj.bounds()
@@ -157,6 +155,32 @@ class View:
         self._geo(proj.visible, "VISIBLE")
         stray = {id(p) for p in specks(self.prims, SPECK)}
         self.prims = [p for p in self.prims if id(p) not in stray]
+
+    def put(self, kind, name, **q):
+        """Draw a mark. The name stays the same when the sheet is drawn again, also at another scale, so that a change made by hand finds it."""
+        m = marks.DRAW[kind](q)
+        have = {i["id"] for i in self.items}
+        i = next(i for i in (name, *(f"{name}~{k}" for k in range(2, 999))) if i not in have)
+        for p in m.prims:
+            p.of = i
+        self.prims += m.prims
+        self.lines += [((p.x1, p.y1), (p.x2, p.y2)) for p in m.prims if isinstance(p, Line)]
+        self.texts += m.boxes
+        self.dims_out += m.dims
+        self.leaders += m.leaders
+        self.dimlines += m.dimlines
+        self.datums += m.datums
+        self.balloons += m.balloons
+        self.items.append(dict(id=i, kind=kind, q=q))
+        return i
+
+    def _entry(self, axis, value, text, kind, **more):
+        """What the checker gets to know about a size."""
+        return dict(axis=axis, value=round(value, 3), text=text, view=self.name, kind=kind) | more
+
+    def _at(self, *v):
+        """Places in this view as part of a name: in millimetres of the part."""
+        return ":".join(f"{round(k / self.s, 2) + 0.0:g}" for k in v)
 
     # ------------------------------------------------------------- geometry
     def P(self, p):
@@ -248,9 +272,8 @@ class View:
             if c[k] >= 40:
                 self.dropped.append(f"hole tag {t}")
                 continue
-            self.add_text(box[k, 0], box[k, 1], t, "start", h=h, role="tag")
-            if lead[k]:
-                self.add_line(*rim[k], cx[k], cy[k])
+            self.put("tag", f"tag:{t}", x=float(box[k, 0]), y=float(box[k, 1]), t=t, h=h, at=(x, y), r=r,
+                     lead=[rim[k].tolist(), [float(cx[k]), float(cy[k])]] if lead[k] else None)
 
     def origin_mark(self, p):
         """Small X-Y arrows at the zero point of a hole table. Returns the positive directions, right and up = +1."""
@@ -386,9 +409,6 @@ class View:
             t = t + own if own or not self.tol.is_exact("xyz".index(axis), span) else f"│{t}│"
         self.ords[side].append(dict(p=at * self.s, e=start * self.s, t=t, value=abs(value), axis=axis, span=span))
 
-    def _record(self, axis, value, text, kind):
-        self.dims_out.append(dict(axis=axis, value=round(value, 3), text=text, view=self.name, kind=kind))
-
     def _foot(self, v, e, hor):
         """Where an extension line starts: `e`, or the nearest end of a drawn edge on the same line when `e` is not on an edge."""
         if self._edges is None:
@@ -426,16 +446,8 @@ class View:
             w = max(text_width(d["t"], h) for d in items)
             k1, k2, k3 = (edge + out * (off + v) for v in (3, 7, 9))
             for d, q in zip(items, pos):
-                e = min(d["e"] * out, edge * out) * out + out * 0.8
-                self.add_line(*put(d["p"], e), *put(d["p"], k1))
-                self.add_line(*put(d["p"], k1), *put(q, k2))
-                self.add_line(*put(q, k2), *put(q, k3))
-                if hor:
-                    self.add_text(q + h / 2, k3 + out * 0.8, d["t"], "end" if out < 0 else "start", 90)
-                else:
-                    self.add_text(k3 + out * 0.8, q - h / 2, d["t"], "end" if out < 0 else "start")
-                self._record(d["axis"], d["value"], d["t"], "ordinate")
-                self.dims_out[-1]["span"] = d["span"]
+                self.put("ordinate", f"ord:{d['axis']}:{self._at(d['p'])}", hor=hor, out=out, p=d["p"], e=min(d["e"] * out, edge * out) * out + out * 0.8, k=[k1, k2, k3], s=q,
+                         t=d["t"], h=h, dims=[self._entry(d["axis"], d["value"], d["t"], "ordinate", span=d["span"])])
             off += 10 + w
 
         reqs = sorted(self.linear[side], key=lambda d: abs(d["b"] - d["a"]))
@@ -460,56 +472,22 @@ class View:
                 L = b - a
                 run = h if (not hor and asme) else text_width(d["t"], h)
                 inside = run + 2 * ARROW + 1.5 <= L
-                arrows_in = L >= 2 * ARROW + 0.8
-                tail = 0 if arrows_in else ARROW + 2
+                tail = 0 if arrows_fit(L) else ARROW + 2
                 through = axes | {v for q in reqs[n + 1:] for v in (q["a"], q["b"])}      # extension lines of the longer ones
-                k, c, (lo, hi), inside = self._lane(lanes, a, b, run, tail, inside, base_low, d["t"], hor,
+                k, c, (lo, hi), _ = self._lane(lanes, a, b, run, tail, inside, base_low, d["t"], hor,
                                                     lambda k: edge + out * (off + first + k * step), put, through, placed)
-                low = c < a
                 placed.append((k, a, b))
                 while len(lanes) <= k:
                     lanes.append([])
                 lanes[k].append((lo, hi))
                 y = edge + out * (off + first + k * step)
-                for v, e in ((a, ea), (b, eb)):
-                    st = min(self._foot(v, e, hor) * out, edge * out) * out + out * EXT_GAP
-                    if (y - st) * out > 0:
-                        self.add_line(*put(v, st), *put(v, y + out * EXT_PAST))
-                up = math.pi / 2
-                dplus, dminus = (0, math.pi) if hor else (up, -up)
-                self.dimlines.append((put(a, y), put(b, y)))
-                split = asme and inside                      # ASME breaks the line for the number
-                if split:
-                    half = run / 2 + 1
-                    self.add_line(*put(a, y), *put(c - half, y))
-                    self.add_line(*put(c + half, y), *put(b, y))
-                else:
-                    self.add_line(*put(a, y), *put(b, y))
-                if arrows_in:
-                    self.prims += [arrow(*put(a, y), dminus), arrow(*put(b, y), dplus)]
-                else:
-                    self.prims += [arrow(*put(a, y), dplus), arrow(*put(b, y), dminus)]
-                    self.add_line(*put(a - tail, y), *put(a, y))
-                    self.add_line(*put(b, y), *put(b + tail, y))
-                if not inside and not asme:
-                    self.add_line(*put(c - run / 2 - 1 if low else b + tail, y), *put(a - tail if low else c + run / 2 + 1, y))
-                elif not inside:                         # a number that has stepped over another line stays tied to its arrow
-                    p, q = (c + run / 2 + 1, a - tail) if low else (b + tail, c - run / 2 - 1)
-                    if q - p > 0.5:
-                        self.add_line(*put(p, y), *put(q, y))
-                g = 0.9
-                if hor:
-                    self.add_text(c, y - h / 2 if asme else y + g, d["t"])
-                elif asme:
-                    self.add_text(y, c - h / 2, d["t"])
-                else:
-                    self.add_text(y - g, c, d["t"], rot=90)
+                fa, fb = (min(self._foot(v, e, hor) * out, edge * out) * out for v, e in ((a, ea), (b, eb)))
+                i = self.put("linear", f"dim:{d['axis']}:{self._at(a, b)}", hor=hor, asme=asme, a=a, b=b, fa=fa, fb=fb, y=y, c=c, t=d["t"], h=h,
+                             dims=[self._entry(d["axis"], d["value"], d["t"], "linear", at=(round(a, 1), round(b, 1)), span=d["span"])])
                 if d["datum"]:
                     # Aligned with a diameter dimension, the symbol means the axis of that diameter.
                     lo_, hi_ = put(-1, 0), put(1, 0)
-                    self.datum_req.insert(0, (d["datum"], [(put(a, y), lo_), (put(b, y), hi_)], None, tail))
-                self._record(d["axis"], d["value"], d["t"], "linear")
-                self.dims_out[-1] |= dict(at=(round(a, 1), round(b, 1)), span=d["span"])
+                    self.datum_req.insert(0, (d["datum"], [(put(a, y), lo_), (put(b, y), hi_)], None, (tail, i)))
             off += first + (len(lanes) - 1) * step + 2
             self.lanes_used[side] = len(lanes)
         self.reach[side] = off
@@ -580,7 +558,7 @@ class View:
                 continue
             ux, uy = (q[0] - p[0]) / L, (q[1] - p[1]) / L
             run, best, S = text_width(t, h), None, chords(self.prims, ("VISIBLE", "DIM", "HATCH"))
-            inside, arrows_in = run + 2 * ARROW + 0.8 <= L, L >= 2 * ARROW + 0.8
+            inside, tail = run + 2 * ARROW + 0.8 <= L, 0 if arrows_fit(L) else ARROW + 2
             rot = math.degrees(math.atan2(uy, ux))
             rot = (rot + 90) % 180 - 90                    # read from below or from the right
             rot = 90.0 if rot <= -89.9 else rot
@@ -589,7 +567,6 @@ class View:
                 nx, ny = -uy * sg, ux * sg
                 for off in (DIM_FIRST, 14, 18, 24, 30, 37, 45):
                     a, b = (p[0] + nx * off, p[1] + ny * off), (q[0] + nx * off, q[1] + ny * off)
-                    tail = 0 if arrows_in else ARROW + 2
                     for end in ((0,) if inside else (1, -1)):
                         reach = L / 2 + tail + 1 + run / 2 if end else 0
                         m = ((a[0] + b[0]) / 2 + ux * end * reach, (a[1] + b[1]) / 2 + uy * end * reach)
@@ -601,15 +578,8 @@ class View:
                         ext = [((e[0] + nx * EXT_GAP, e[1] + ny * EXT_GAP), (e[0] + nx * (off + EXT_PAST), e[1] + ny * (off + EXT_PAST))) for e in (p, q)]
                         c = off * 0.5 + self._clash(bounds([text]), [line, *ext], S)
                         if best is None or c < best[0]:
-                            best = (c, a, b, text, line, ext)
-            _, a, b, text, line, ext = best
-            for s in [line, *ext]:
-                self.add_line(*s[0], *s[1])
-            ang = math.atan2(uy, ux) + (0 if arrows_in else math.pi)
-            self.prims += [arrow(*a, ang + math.pi), arrow(*b, ang), text]
-            self.texts.append(bounds([text]))
-            self.dimlines.append((a, b))
-            self._record("aligned", value, t, "aligned")
+                            best = (c, sg * off, end * reach)
+            self.put("aligned", f"along:{self._at(*p, *q)}", p=p, r=q, off=best[1], c=best[2], t=t, h=h, dims=[self._entry("aligned", value, t, "aligned")])
 
     def _finish_angles(self):
         h = self.h
@@ -637,36 +607,11 @@ class View:
                         ring = [at(s0 + (s1 - s0) * i / n, r) for i in range(n + 1)]
                         c = r * 0.3 + (3 if sg else 0) + self._clash(box, [*zip(ring, ring[1:]), legs[1]], S)
                         if best is None or c < best[0]:
-                            best = (c, (x, y), a, a + turn, r, over, s0, s1, box, legs)
-            _, (x, y), a, b, r, over, s0, s1, box, legs = best
-            for leg in legs:                               # along the edge itself nothing shows, past its end it is the extension
-                self.add_line(*leg[0], *leg[1])
-            self.prims.append(Arc(x, y, r, min(s0, s1), max(s0, s1), "DIM"))
-            sg = math.copysign(1, b - a) * (-1 if over else 1)
-            for deg, way in ((a, -sg), (b, sg)):
-                e, lean = math.radians(deg), math.degrees(ARROW / 2 / r) * -way      # the arrow lies on the arc, not on its tangent
-                self.prims.append(arrow(x + r * math.cos(e), y + r * math.sin(e), math.radians(deg + 90 * way + lean)))
-            self.add_text((box[0] + box[2]) / 2, box[1], t)
-            self._record("°", value, t, "angle")
+                            best = (c, (x, y), a, a + turn, r, (cx, cy))
+            _, at, a, b, r, c = best
+            self.put("angle", f"angle:{self._at(*at)}:{a:.0f}:{b:.0f}", at=at, a=a, b=b, r=r, c=c, t=t, h=h, dims=[self._entry("°", value, t, "angle")])
 
     # -------------------------------------------------------------- datums
-    def _datum_symbol(self, p, d, letter, stem=2.5, test=False):
-        """Filled triangle on the surface, stem and boxed letter (ISO 5459 / ASME Y14.5)."""
-        (x, y), (dx, dy) = p, d
-        t, w, b = 2.4, 1.4, self.h * 1.75
-        reach = b / 2 / max(abs(dx), abs(dy))              # from the frame to its centre, also on a slant
-        tri = Poly([(x - dy * w, y + dx * w), (x + dy * w, y - dx * w), (x + dx * t, y + dy * t)], "DIM", True, "#000000")
-        q = (x + dx * (t + stem), y + dy * (t + stem))
-        cx, cy = q[0] + dx * reach, q[1] + dy * reach
-        box = (cx - b / 2, cy - b / 2, cx + b / 2, cy + b / 2)
-        if test:
-            return box, ((x + dx * 0.3, y + dy * 0.3), q)
-        self.prims += [tri, Poly([(box[0], box[1]), (box[2], box[1]), (box[2], box[3]), (box[0], box[3])], "DIM", True)]
-        self.add_line(x + dx * t, y + dy * t, *q)
-        self.add_text(cx, cy - self.h / 2, letter, role="datum")
-        self.texts[-1] = box
-        self.datums.append(letter)
-
     def _tight(self, p, d):
         """Would the triangle of a datum symbol stand right beside a number?"""
         (x, y), (dx, dy) = p, d
@@ -688,7 +633,7 @@ class View:
                 S = chords(self.prims, ("VISIBLE", "DIM"))
                 for e, d in p:
                     for stem in (2.5, 5, 8, 12, 17, 23, 30):
-                        box, seg = self._datum_symbol(e, d, letter, stem, test=True)
+                        box, seg = datum_box(e, d, self.h, stem)
                         pad = np.array([(box[0] - .8, box[1] - .8, box[2] + .8, box[3] + .8)])
                         c = stem + 80 * sum(rects_hit(box, t, 0.6) for t in self.texts) + 25 * int(_hits(S[:, :2], S[:, 2:], pad).sum()) \
                             + 40 * sum(seg_hit_rect(*seg, t) for t in self.texts) \
@@ -696,21 +641,21 @@ class View:
                         if best is None or c < best[0]:
                             best = (c, e, d, stem)
                 if best and best[0] < 60:
-                    self._datum_symbol(best[1], best[2], letter, best[3])
+                    self.put("datum", f"datum:{letter}", p=best[1], d=best[2], letter=letter, stem=best[3], h=self.h)
                 else:
                     self.dropped.append(f"datum {letter}")
                 continue
             if q is None:                                  # on a diameter dimension: in line with its arrows
                 for i, (e, d) in enumerate(p):
                     for stem in (2.5, 5, 8, 12, 17, 23, 30):
-                        box, seg = self._datum_symbol(e, d, letter, stem + n, test=True)
+                        box, seg = datum_box(e, d, self.h, stem + n[0])
                         pad = (box[0] - .8, box[1] - .8, box[2] + .8, box[3] + .8)
                         c = stem + 3 * i + 80 * sum(rects_hit(box, t, 0.6) for t in self.texts) \
                             + 25 * sum(seg_hit_rect(a, b, pad) for a, b in self.lines) \
                             + 40 * sum(seg_hit_rect(*seg, t) for t in self.texts) + 6 * sum(segs_cross(*seg, a, b) for a, b in self.lines)
                         if best is None or c < best[0]:
-                            best = (c, e, d, stem + n)
-                self._datum_symbol(best[1], best[2], letter, best[3])
+                            best = (c, e, d, stem + n[0])
+                self.put("datum", f"datum:{letter}", p=best[1], d=best[2], letter=letter, stem=best[3], h=self.h, host=n[1])
                 continue
             L = math.dist(p, q)
             ux, uy = ((q[0] - p[0]) / L, (q[1] - p[1]) / L) if L > 1e-6 else (0, 0)
@@ -723,7 +668,7 @@ class View:
             for x, y, m, cost, ext in cands:
                 cost += 6 * self._tight((x, y), m)
                 for stem in (2.0, 5.0, 9.0, 14.0, 20.0):
-                    box, seg = self._datum_symbol((x, y), m, letter, stem, test=True)
+                    box, seg = datum_box((x, y), m, self.h, stem)
                     if any(rects_hit(box, t, 0.6) for t in self.texts):
                         continue
                     c = cost + stem * 0.8
@@ -739,18 +684,16 @@ class View:
                         best = (c, x, y, m, stem, ext)
             if best and best[0] < 60:
                 _, x, y, m, stem, ext = best
-                if ext:
-                    self.add_line(*ext)
-                self._datum_symbol((x, y), m, letter, stem)
+                self.put("datum", f"datum:{letter}", p=(x, y), d=m, letter=letter, stem=stem, h=self.h, ext=ext, edge=(p, q))
             else:
                 self.dropped.append(f"datum {letter}")
 
     # ------------------------------------------------------------ callouts
-    def callout(self, targets, lines, covers=(), kind="note", balloon=None, datum=None):
+    def callout(self, targets, lines, covers=(), kind="note", datum=None):
         """Leader note. targets: [(centre, radius)] in model units; the best-placed one is used. A target may carry a third
         item: the direction in which the open side lies, so that the leader does not come through the material.
         datum: letter of a datum symbol that stands on the shoulder of the leader."""
-        self.calls.append(dict(t=targets, lines=lines, covers=covers, kind=kind, balloon=balloon, datum=datum))
+        self.calls.append(dict(t=targets, lines=lines, covers=covers, kind=kind, datum=datum))
 
     def _drawn(self, p, r):
         """At which degrees this view draws the circle around p. None: all round, or it is no circle of the part."""
@@ -778,19 +721,17 @@ class View:
         def slack(c):
             return min(min(p[0] * self.s - x0, x1 - p[0] * self.s, p[1] * self.s - y0, y1 - p[1] * self.s) for p, *_ in c["t"])
         for c in sorted(self.calls, key=slack):
-            if c["balloon"] is not None:
-                R = h * 1.35
-                w = hh = 2 * R
-            elif c["kind"] == "flag":
+            if c["kind"] == "flag":
                 w, hh = (k * h for k in FLAG)
             else:
                 w = max(text_width(t, h) for t in c["lines"])
                 hh = len(c["lines"]) * h * 1.5 - h * 0.5
-            cands, spare = [], []
+            cands, spare, arcs = [], [], {}
             for p, r, *open_ in c["t"][:8]:
                 px, py = self.P(p)
                 drawn = self._drawn(p, r) if r else None
                 r *= self.s
+                arcs[px, py, r] = drawn
                 for ring in (5, 9, 13, 18, 24, 31, 39, 48, 60, 75):
                     X0, Y0, X1, Y1 = x0 - ring, y0 - ring, x1 + ring, y1 + ring
                     nx, ny = max(6, int((X1 - X0) / 7)), max(6, int((Y1 - Y0) / 6))
@@ -804,10 +745,8 @@ class View:
                                 ring_pts.append((px + qx * ct * min(kx, ky), py + qy * st * min(kx, ky), qy if ky < kx else 0))
                     for gx, gy, v in ring_pts:
                         for sg in ((1, -1) if v else ((1,) if gx > px else (-1,))):
-                            sh = 0 if c["balloon"] is not None else 3 * sg
-                            if c["balloon"] is not None:
-                                box = (gx - R, gy - R, gx + R, gy + R)
-                            elif c["kind"] == "flag":
+                            sh = 3 * sg
+                            if c["kind"] == "flag":
                                 bx = gx + sh if sg > 0 else gx + sh - w
                                 box = (bx, gy - hh / 2, bx + w, gy + hh / 2)
                             else:
@@ -831,36 +770,14 @@ class View:
                 part.sort(key=lambda t: t[0])
             best = self._best_leader(cands, geo) or spare and self._best_leader(spare, geo) or None
             if best is None:
-                self.dropped.append(("flag note " if c["kind"] == "flag" else "") + " ".join(c["lines"]) if c["lines"] else f"balloon {c['balloon']}")
+                self.dropped.append(("flag note " if c["kind"] == "flag" else "") + " ".join(c["lines"]))
                 if c["datum"]:
                     self.dropped.append(f"datum {c['datum']}")
                 continue
-            _, tip, g, sh, box, r = best
-            if c["balloon"] is not None:
-                a = math.atan2(tip[1] - g[1], tip[0] - g[0])
-                e = (g[0] + R * math.cos(a), g[1] + R * math.sin(a))
-                self.add_line(*e, *tip)
-                self.prims.append(Arc(*tip, 0.6, layer="DIM", fill="#000000"))      # dot: leader ends on a surface
-                self.prims.append(Arc(*g, R, layer="DIM", fill="#ffffff"))
-                self.add_text(g[0], g[1] - h / 2, str(c["balloon"]), role="balloon")
-                self.texts[-1] = box
-                self.balloons.append(c["balloon"])
-            else:
-                self.add_line(*tip, *g)
-                self.add_line(*g, g[0] + sh + (math.copysign(w / 4, sh) if c["kind"] == "flag" else 0), g[1])
-                if c["kind"] != "detail":
-                    self.prims.append(arrow(*tip, math.atan2(tip[1] - g[1], tip[0] - g[0])))
-                if c["kind"] == "flag":                  # number of a note in a triangle
-                    self.prims += flag_symbol(box[0], box[1], c["lines"][0], h)
-                    self.texts.append(box)
-                    c["lines"] = []
-                for i, t in enumerate(c["lines"]):
-                    self.add_text(g[0] + sh + (0.8 if sh > 0 else -0.8), g[1] - h / 2 - i * h * 1.5, t, "start" if sh > 0 else "end")
-                if c["datum"]:
-                    self._datum_symbol((g[0] + sh / 2, g[1]), (0, 1), c["datum"], DATUM_STEM)
-            self.leaders.append((tip, g, c["kind"]))
-            for ax, v in c["covers"]:
-                self._record(ax, v, " ".join(c["lines"]), "callout")
+            _, tip, g, sh, (px, py, r) = best
+            drawn, said = arcs[px, py, r], " ".join(c["lines"])
+            self.put("note", f"{c['kind']}:{said[:60]}", at=(px, py), r=r, on=_runs(drawn) if drawn is not None else None, tip=tip, g=g, sh=sh, lines=c["lines"], h=h, lead=c["kind"],
+                     datum=c["datum"], dims=[self._entry(ax, v, said, "callout") for ax, v in c["covers"]])
 
     def _through_air(self, cands):
         """A leader to a surface inside a section comes through the opening, not through the material, when there is room for it."""
@@ -871,7 +788,7 @@ class View:
         return [(c[0] + (25 if n > 1 else 0), *c[1:]) for c, n in zip(cands, inside)]
 
     def _best_leader(self, cands, geo):
-        """Cheapest candidate that touches no text and no dimension line. Returns (cost, tip, elbow, shoulder, box, r)."""
+        """Cheapest candidate that touches no text and no dimension line. Returns (cost, tip, elbow, shoulder, (centre, radius of its target))."""
         T = np.array(self.texts, float).reshape(-1, 4)
         Ls = np.array([(*a, *b) for a, b in self.lines], float).reshape(-1, 4)
         Ld = np.array([(*a, *b) for a, b, _ in self.leaders], float).reshape(-1, 4)
@@ -919,7 +836,7 @@ class View:
             cost = np.where(ok, cost, np.inf)
             j = int(np.argmin(cost))
             if np.isfinite(cost[j]) and (best is None or cost[j] < best[0]):
-                best = (float(cost[j]), tuple(tip[j]), tuple(G[j]), part[j][3], tuple(box[j]), float(r[j]))
+                best = (float(cost[j]), tuple(tip[j].tolist()), tuple(G[j].tolist()), part[j][3], part[j][5:8])
         return best
 
     # -------------------------------------------------------------- finish
@@ -944,6 +861,13 @@ class View:
         for p in rest:
             if isinstance(p, Line) and p.layer in ("CENTER", "CUTTING"):
                 p.dash = chain(math.hypot(p.x2 - p.x1, p.y2 - p.y1))
+                if p.layer == "CENTER":                  # can be taken off by hand
+                    p.of = f"axis:{self._at(p.x1, p.y1, p.x2, p.y2)}"
+                    twin = next((i for i in self.items if i["id"] == p.of), None)
+                    if twin:
+                        twin["q"]["lines"].append([p.x1, p.y1, p.x2, p.y2])
+                    else:
+                        self.items.append(dict(id=p.of, kind="axis", q=dict(lines=[[p.x1, p.y1, p.x2, p.y2]])))
         self.prims = rest
 
     def finish(self):
@@ -963,6 +887,6 @@ class View:
             for i, t in enumerate(self.label.split("\n")):
                 n = self.label.count("\n")
                 y = b[1] - 3 - hh - i * hh * 1.5 if self.opts.standard == "ASME" else b[3] + 3 + (n - i) * hh * 1.5
-                self.add_text(cx, y, t, h=hh, role="label")
+                self.put("label", f"label:{t}", x=cx, y=y, t=t, h=hh)
             self.bbox = bounds(self.prims)
         return self

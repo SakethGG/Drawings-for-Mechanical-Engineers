@@ -210,10 +210,14 @@ def density(material):
 
 
 def mass_text(volume_mm3, material, units="mm"):
-    rho = density(material)
-    if not rho:
+    return mass_sum([(volume_mm3, material, 1)], units)
+
+
+def mass_sum(parts, units="mm"):
+    """parts: [(volume in mm3, material, quantity)]. Nothing when one density is not known: a partial sum would mislead."""
+    if not all(density(m) for _, m, _ in parts):
         return ""
-    g = volume_mm3 / 1000 * rho
+    g = sum(v / 1000 * density(m) * n for v, m, n in parts)
     if units == "in":
         return f"{g / 453.592:.3g} lb"
     return f"{g / 1000:.2f} kg" if g >= 1000 else f"{g:.3g} g"

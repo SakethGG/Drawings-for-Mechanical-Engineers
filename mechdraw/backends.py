@@ -30,19 +30,23 @@ def _font64():
     return base64.b64encode(cv.FONT_PATH.read_bytes()).decode()
 
 
-def to_svg(sh: cv.Sheet, embed_font=True) -> str:
-    W, H = sh.size
-    n = lambda v: f"{v:.3f}".rstrip("0").rstrip(".")
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{n(W)}mm" height="{n(H)}mm" viewBox="0 0 {n(W)} {n(H)}">',
-           f"<title>{escape(sh.number)} {escape(sh.title)}</title><style>"]
-    if embed_font:
-        out.append(f"@font-face{{font-family:{cv.FONT};src:url(data:font/ttf;base64,{_font64()})}}")
-    out.append(f"text{{font-family:{cv.FONT},sans-serif;fill:#000;white-space:pre}}path,circle{{fill:none;stroke-linecap:round;stroke-linejoin:round}}")
+def _n(v):
+    return f"{v:.3f}".rstrip("0").rstrip(".")
+
+
+def svg_style(wide, scope=""):
+    """Line widths and dashes of the layers. scope: selector that they are limited to, for a sheet inside of a web page."""
+    out = [f"{scope}text{{font-family:{cv.FONT},sans-serif;fill:#000;white-space:pre}}{scope}path,{scope}circle{{fill:none;stroke-linecap:round;stroke-linejoin:round}}"]
     for k in LAYERS:
-        w, dash, col = _style(k, sh.wide)
-        out.append(f".{k}{{stroke:{col};stroke-width:{n(w)}" + (f";stroke-dasharray:{' '.join(map(str, dash))};stroke-linecap:butt" if dash else "") + "}")
-    out.append(f'</style><rect width="{n(W)}" height="{n(H)}" fill="#fff"/>')
-    for q in sh.prims:
+        w, dash, col = _style(k, wide)
+        out.append(f"{scope}.{k}{{stroke:{col};stroke-width:{_n(w)}" + (f";stroke-dasharray:{' '.join(map(str, dash))};stroke-linecap:butt" if dash else "") + "}")
+    return out
+
+
+def svg_shapes(prims, H):
+    """SVG elements for these primitives on a sheet of height H."""
+    n, out = _n, []
+    for q in prims:
         for p in (cv.split_symbols(q) if isinstance(q, cv.Text) else [q]):
             if isinstance(p, cv.Line):
                 own = f' style="stroke-dasharray:{" ".join(map(n, p.dash))}"' if p.dash else ""
@@ -66,8 +70,15 @@ def to_svg(sh: cv.Sheet, embed_font=True) -> str:
             elif isinstance(p, cv.Image):
                 out.append(f'<image x="{n(p.x)}" y="{n(H - p.y - p.h)}" width="{n(p.w)}" height="{n(p.h)}" preserveAspectRatio="none" '
                            f'href="data:image/png;base64,{base64.b64encode(p.png).decode()}"/>')
-    out.append("</svg>")
-    return "\n".join(out)
+    return out
+
+
+def to_svg(sh: cv.Sheet, embed_font=True) -> str:
+    (W, H), n = sh.size, _n
+    font = [f"@font-face{{font-family:{cv.FONT};src:url(data:font/ttf;base64,{_font64()})}}"] if embed_font else []
+    return "\n".join([f'<svg xmlns="http://www.w3.org/2000/svg" width="{n(W)}mm" height="{n(H)}mm" viewBox="0 0 {n(W)} {n(H)}">',
+                      f"<title>{escape(sh.number)} {escape(sh.title)}</title><style>", *font, *svg_style(sh.wide),
+                      f'</style><rect width="{n(W)}" height="{n(H)}" fill="#fff"/>', *svg_shapes(sh.prims, H), "</svg>"])
 
 
 # ---------------------------------------------------------------------- PDF

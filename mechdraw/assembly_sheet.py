@@ -14,12 +14,12 @@ from .explode import plan as explode_plan
 from .features import analyse, others, turned_axis
 from .interface import Interfaces, interface_dims
 from .jobs import run_many
-from .frame import bom_columns, measure_notes, new_sheet, notes_block, table, text_height, title_block, TB_W
+from .frame import PARTS_ROW, TB_W, measure_notes, new_sheet, notes_block, parts_list, text_height, title_block
 from .layout import arrange, centre, commit, free_spot, translate
 from .loader import bbox
 from .projection import FRAMES, placed, project, shifted
 from .scene import scene, section_scene
-from .standards import density, parse_scale, usable_scales
+from .standards import mass_sum, parse_scale, usable_scales
 from .view import View
 
 HATCH = [(45, 3.0), (135, 3.0), (45, 1.8), (135, 1.8), (30, 2.4), (150, 2.4), (60, 2.4), (120, 2.4), (45, 4.2), (135, 4.2)]
@@ -207,13 +207,7 @@ class AsmSheets:
         return rows
 
     def total_mass(self):
-        """Only stated when every part has a known density: a partial sum would mislead."""
-        if not all(density(p.material) for p in self.asm.parts):
-            return ""
-        g = sum(p.volume / 1000 * density(p.material) * p.qty for p in self.asm.parts)
-        if self.opts.units == "in":
-            return f"{g / 453.592:.3g} lb"
-        return f"{g / 1000:.2f} kg" if g >= 1000 else f"{g:.3g} g"
+        return mass_sum([(p.volume, p.material, p.qty) for p in self.asm.parts], self.opts.units)
 
     def _open(self, size, scale, no, total, title=None, suffix=""):
         o = self.opts
@@ -226,9 +220,8 @@ class AsmSheets:
 
     def _bom_on(self, sh, tb, rows, limit=None):
         """Parts list stacked on the title block: header at the bottom, items reading upward (ISO 7573)."""
-        rh = 5.6
-        n = min(len(rows), int(((limit or sh.frame[3]) - tb[3]) / rh) - 1)
-        r = table(sh, tb[0], tb[3], bom_columns(TB_W), rows[:n], 2.5, rh, up=True, name="parts list")
+        n = min(len(rows), int(((limit or sh.frame[3]) - tb[3]) / PARTS_ROW) - 1)
+        r = parts_list(sh, tb[0], tb[3], rows[:n], up=True)
         sh.bom += [x[0] for x in rows[:n]]
         return r, rows[n:]
 
@@ -420,17 +413,8 @@ class AsmSheets:
                         sw = True
             if not sw:
                 break
-        from .canvas import Arc
-        for (bx, by), (it, x, y) in slots:
-            a = math.atan2(y - by, x - bx)
-            e = (bx + R * math.cos(a), by + R * math.sin(a))
-            V.add_line(*e, x, y)
-            V.prims.append(Arc(x, y, 0.7, layer="DIM", fill="#000000"))
-            V.prims.append(Arc(bx, by, R, layer="TABLE", fill="#ffffff"))
-            V.add_text(bx, by - h / 2, str(it), role="balloon")
-            V.texts[-1] = (bx - R, by - R, bx + R, by + R)
-            V.balloons.append(it)
-            V.leaders.append(((x, y), e, "balloon"))
+        for g, (it, x, y) in slots:
+            V.put("balloon", f"balloon:{it}", n=it, tip=(x, y), g=g, R=R, h=h)
 
     # ------------------------------------------------------------ sheet 2
     def _bodies(self, idx, level):
@@ -565,7 +549,7 @@ class AsmSheets:
 
     def _exploded_sheet(self, ex, size, no, total, name, rows, main=True, only=None):
         """One exploded view with balloons and its list. The full list moves to sheets of its own when it is too long."""
-        o, h, rh = self.opts, text_height(size), 5.6
+        o, h, rh = self.opts, text_height(size), PARTS_ROW
         side = f", SEEN FROM {OTHER_SIDES[ex.view]}" if ex.view in OTHER_SIDES else ""
         title = (self.asm.name if main or not name else f"{self.asm.name}, {name}"[:60 - len(side)]) + side
         sh, tb, area = self._open(size, 1, no, total, title)
@@ -606,12 +590,12 @@ class AsmSheets:
         out = []
         while rows:
             sh, tb, area = self._open(size, 1, no + len(out), total, title=f"{self.asm.name} PARTS LIST", suffix="-PL")
-            x, rh = area[0], 5.6
+            x, rh = area[0], PARTS_ROW
             while rows and x + TB_W <= area[2] + 1:
                 top = area[3]
                 floor = tb[3] + 4 if x + TB_W > tb[0] else area[1]
                 n = int((top - floor) / rh) - 1
-                table(sh, x, top, bom_columns(TB_W), rows[:n], 2.5, rh, name="parts list")
+                parts_list(sh, x, top, rows[:n])
                 sh.bom += [r[0] for r in rows[:n]]
                 rows = rows[n:]
                 x += TB_W + 6
