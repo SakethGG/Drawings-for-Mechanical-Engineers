@@ -33,6 +33,7 @@ def usable_scales(standard="ISO"):
 
 # Dimension lines, mm on paper: at least 8 from the outline and from each other. Narrower only when a side is crowded.
 DIM_FIRST, DIM_STEP, DIM_STEP_TIGHT, DIM_LANES = 10.0, 8.0, 7.0, 5
+DIM_CLEAR = 3.0                                  # least distance of a dimension line from an outline that it runs along
 EXT_GAP, EXT_PAST = 0.8, 2.0                        # extension line: gap to the part, and how far it passes the dimension line
 SPECK = 0.25                                        # an outline shorter than half its own width shows nothing: a slip of the kernel
 LINE_GAP = 0.7                                      # ISO 128: smallest distance between parallel lines, so that they stay apart in a copy

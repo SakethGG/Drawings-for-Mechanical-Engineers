@@ -12,8 +12,8 @@ from collections import Counter
 import numpy as np
 
 from .canvas import Arc, Line, Poly, Text, bounds, specks, supported
-from .standards import DIM_STEP_TIGHT, SCALES, SPECK, usable_scales
-from .tolerances import exact_size
+from .standards import DIM_CLEAR, DIM_STEP_TIGHT, SCALES, SPECK, usable_scales
+from .tolerances import TOLERANCE, exact_size
 from .view import _crosses, _hits, rects_hit, segs_cross
 
 
@@ -74,6 +74,22 @@ def _close_lanes(D, least, overlap=2.0):
     return out
 
 
+def _along(D, V, overlap=2.0):
+    """For every dimension line that runs along an outline, the distance of the two."""
+    out = []
+    for d in D if len(V) else ():
+        n = float(np.hypot(*(d[2:] - d[:2])))
+        if n < overlap:
+            continue
+        u = (d[2:] - d[:2]) / n
+        a, b, w = V[:, :2] - d[:2], V[:, 2:] - d[:2], np.array([-u[1], u[0]])
+        lo, hi = np.minimum(a @ u, b @ u), np.maximum(a @ u, b @ u)
+        near = (np.abs(a @ w - b @ w) < 0.05) & (np.minimum(hi, n) - np.maximum(lo, 0) > overlap)
+        if near.any():
+            out.append(float(np.abs(a @ w)[near].min()))
+    return out
+
+
 def _through(H, V, inside=0.6):
     """Outlines that run through hatch lines. Hatching ends at an outline, so none may cross it in between."""
     d = H[:, 2:] - H[:, :2]
@@ -82,9 +98,6 @@ def _through(H, V, inside=0.6):
     if not len(H) or not len(V):
         return 0
     return int(_crosses(H[:, :2] + inside * u, H[:, 2:] - inside * u, V).any(0).sum())
-
-
-TOLERANCE = re.compile(r"±|[│√]|[+-]\.?\d[\d.]*/|/[+-]\.?\d|\b(?:[A-HK-Pa-hk-p]|JS|js)\d{1,2} \(")
 
 
 def check_sheet(sh, opts):
@@ -176,7 +189,16 @@ def check_sheet(sh, opts):
             if n:
                 add("error", "line-in-section", f"{plural(n, 'outline')} run across the hatching of {v['label'] or 'the ' + v['name'] + ' view'}")
     thin = segments(sh, ("DIM",))
-    boxes = [(p, b) for p, b in note if p.role in ("dim", "tag")]
+    boxes = [(p, b) for p, b in note if p.role != "section"] + [(p, b) for p, b in body if p.role == "tag"]
+    R = max((p.r for p in sh.prims if isinstance(p, Arc) and p.layer == "TABLE" and p.fill), default=0)
+    for p, _ in boxes:                                   # nothing runs into the circle of a balloon; its own leader ends at the rim
+        if p.role == "balloon" and len(thin):
+            c, d = np.array((p.x, p.y + p.h / 2)), thin[:, 2:] - thin[:, :2]
+            u = np.clip(((c - thin[:, :2]) * d).sum(1) / np.maximum((d * d).sum(1), 1e-12), 0, 1)
+            if (np.hypot(*(thin[:, :2] + d * u[:, None] - c).T) < R - 0.4).any():
+                add("warning", "text-on-line", f"a thin line runs into balloon {p.s}")
+    half = lambda p: {"balloon": R * 0.7, "datum": p.h * 0.875}.get(p.role)  # nor into the frame of a datum
+    boxes = [(p, (p.x - half(p), p.y + p.h / 2 - half(p), p.x + half(p), p.y + p.h / 2 + half(p)) if half(p) else b) for p, b in boxes]
     slant = [(p, b) for p, b in boxes if p.rot % 90]
     boxes = [(p, b) for p, b in boxes if not p.rot % 90]
     for p, _ in slant:                                   # text along a sloping dimension line: look at it square on
@@ -194,7 +216,7 @@ def check_sheet(sh, opts):
             if n:
                 add("error", "text-on-geometry", f"{boxes[k][0].s!r} sits on the outline of the part")
         for k, n in enumerate(_hits(thin[:, :2], thin[:, 2:], R).sum(0)):
-            if n:
+            if n and boxes[k][0].role != "balloon":
                 add("warning", "text-on-line", f"a thin line runs through {boxes[k][0].s!r}")
 
     # ---- leaders
@@ -217,6 +239,10 @@ def check_sheet(sh, opts):
     near = _close_lanes(D, DIM_STEP_TIGHT - 0.1)
     if near:
         add("warning", "dimension-spacing", f"{len(near)} pair(s) of dimension lines are only {min(near):.1f} mm apart")
+
+    tight = [g for g in _along(D, geo) if g < DIM_CLEAR]
+    if tight:
+        add("error" if min(tight) < 1 else "warning", "dimension-on-outline", f"{plural(len(tight), 'dimension line')} too close to an outline: {min(tight):.1f} mm")
 
     # ---- dimensions
     seen = Counter((d["axis"], d["value"], d["view"], d.get("at")) for d in sh.dims if d["kind"] == "linear")

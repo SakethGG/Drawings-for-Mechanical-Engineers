@@ -78,7 +78,8 @@ origin of every dimension.
 | A rib gets its thickness, a groove its width [B] | One side is located from the datum and the size is measured from there: 25 and 10, not 25 and 35. The same holds for a collar on a shaft. A side that is also the end of the part is left to the overall size, so that no chain closes | dimension-missing |
 | Sizes that belong together stand together | Both sides of a rib or a groove are given in the same view | eye |
 | Numbers are clean | Trailing zeros are dropped on metric sheets and kept on inch sheets | eye |
-| Text never touches a line, an outline or other text | A number slides along its dimension line, moves to the other end, or takes the next lane. It also stays off the extension lines of other dimensions | text-overlap, text-on-line, text-on-geometry |
+| Text never touches a line, an outline or other text | A number slides along its dimension line, moves to the other end, or takes the next lane. It also stays off the extension lines of other dimensions. No line runs into the circle of a balloon or the frame of a datum letter | text-overlap, text-on-line, text-on-geometry |
+| A dimension line keeps clear of the outlines beside it | The first lane stands well outside of the view. By hand, or after other views were chosen, a line can end up closer than 3 mm to a parallel outline, or on it | dimension-on-outline |
 | ISO: text above the line, turned with it. ASME: text in the broken line, always horizontal [M] | `standard` option | eye |
 
 **When there is too much to say.** Complex printed or cast parts cannot be fully dimensioned on paper. The generator keeps

@@ -36,6 +36,8 @@ GEOMETRIC = {
 ZONES = (0.005, 0.01, 0.02, 0.03, 0.05, 0.08, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 1.0)      # widths to choose from, mm
 ROUGHNESS = (0.2, 0.4, 0.8, 1.6, 3.2, 6.3, 12.5, 25)                                         # Ra in micrometres
 TYPED = re.compile(r"\s*(?:±\s*(\d*\.?\d+)|([+-]?\d*\.?\d+)\s*/\s*([+-]?\d*\.?\d+))\s*")
+# How a tolerance looks in a text on a sheet
+TOLERANCE = re.compile(r"±|[│√]|[+-]\.?\d[\d.]*/|/[+-]\.?\d|\b(?:[A-HK-Pa-hk-p]|JS|js)\d{1,2} \(")
 
 
 # ------------------------------------------------------------ names of features
