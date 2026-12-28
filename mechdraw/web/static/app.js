@@ -1,7 +1,7 @@
 // Mechdraw front end. Plain modules, no build step. The server owns all choices (GET /api/meta).
 import { createReview } from './review.js';
 import { createRebuild } from './rebuild.js';
-import { LOCAL, count, createService } from './service.js';
+import { LOCAL, count, createService, json } from './service.js';
 import { createEditor } from './edit.js';
 const $ = s => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -67,6 +67,7 @@ async function mine(all = false) {
     el('button', { class: 'x', type: 'button', title: 'Delete', 'aria-label': `Delete ${j.name}`, onclick: () => gone(j) }, '×'))));
 }
 function bar(name = [...document.querySelectorAll('.screen')].find(s => !s.hidden)?.id) {
+  if (S.meta?.app && S.told !== Edit.unsaved) { S.told = Edit.unsaved; api('window', { ...json({ state: { unsaved: S.told } }, LOCAL), method: 'PUT' }).catch(() => {}); }
   $('#bar-actions').replaceChildren(...{
     setup: () => [el('button', { class: 'btn quiet', onclick: home }, 'New file'), S.job.result && el('button', { class: 'btn quiet', onclick: () => openSheets() }, 'Back to drawings')].filter(Boolean),
     sheets: () => {
@@ -383,8 +384,14 @@ function zoom(f, cx, cy) {
 }
 
 // -------------------------------------------------------------------- wire
+/** In the window of the application there is no browser that puts a download somewhere, so the window asks where it shall go. */
+const saveAs = guard(async a => {
+  const r = await api(a.getAttribute('href').split('?')[0].replace(/^api\//, ''), { method: 'POST', headers: LOCAL });
+  if (r.saved) toast(`Saved: ${r.saved}`);
+});
 function wire() {
   $('#mine-all').addEventListener('click', () => mine(true));
+  addEventListener('click', e => { const a = e.target.closest?.('a[href*="download=true"]'); if (a && S.meta?.app) { e.preventDefault(); saveAs(a); } });
   const drop = $('#drop');
   $('#file').addEventListener('change', e => e.target.files[0] && upload(e.target.files[0]));
   for (const t of ['dragenter', 'dragover']) addEventListener(t, e => { e.preventDefault(); if (!$('#upload').hidden) drop.classList.add('over'); });

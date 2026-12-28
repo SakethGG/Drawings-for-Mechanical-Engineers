@@ -39,6 +39,8 @@ from . import keys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]                                   # the folder that holds the mechdraw package
 DATA = Path(os.environ.get("MECHDRAW_DATA", ROOT / "data")).resolve()
+WORK = Path(os.environ.get("MECHDRAW_WORK", ROOT)).resolve()             # where an AI tool of the person's own starts: with AGENTS.md, the skill and a .venv
+WINDOW = None                                            # the window of the application, when the page is shown in one: see desktop.py
 MAX_BYTES = int(float(os.environ.get("MECHDRAW_MAX_MB", "300")) * 1024 * 1024)
 KEEP_HOURS = float(os.environ.get("MECHDRAW_KEEP_HOURS", "168"))
 REVIEW_LIMIT = float(os.environ.get("MECHDRAW_REVIEW_SECONDS", "7200"))     # also for a rebuild
@@ -269,7 +271,7 @@ def meta():
                 materials=["ALUMINIUM 6061-T6", "ALUMINIUM 7075-T6", "STEEL S235", "STEEL S355", "STEEL C45 (1045)", "STEEL 42CRMO4 (4140)",
                            "STAINLESS STEEL 304", "STAINLESS STEEL 316", "CAST IRON EN-GJL-250", "BRASS", "BRONZE", "COPPER",
                            "TITANIUM TI-6AL-4V", "ABS", "PLA", "PETG", "NYLON PA12", "POM (DELRIN)", "PEEK", "POLYCARBONATE", "RUBBER"],
-                weighed=sorted(DENSITY), keep_hours=KEEP_HOURS if math.isfinite(KEEP_HOURS) else None,
+                weighed=sorted(DENSITY), keep_hours=KEEP_HOURS if math.isfinite(KEEP_HOURS) else None, app=bool(WINDOW),
                 examples=[dict(id=k, name=n) for k, (n, p) in EXAMPLES.items() if p.exists()])
 
 
@@ -537,12 +539,12 @@ def ai_ways(jid: str):
     from ..ai import agents, rebuilder
     d = folder(jid)
     man, have = drawn(d), keys.known()
-    at = lambda name: (d / name).relative_to(ROOT).as_posix() if d.is_relative_to(ROOT) else (d / name).as_posix()
+    at = lambda name: (d / name).relative_to(WORK).as_posix() if d.is_relative_to(WORK) else (d / name).as_posix()
     task = (f"Review a set of drawings with the skill in .claude/skills/cad-drawings/SKILL.md, section Review for approval. The drawings are in {at('out')}, the model is "
             f"{at('input.step')} and the options are {at('options.json')}. Work out which views, which tolerances and which decisions of a person each part needs, and file "
             f"everything with mechdraw suggest {at('out')} FILE. Do not draw into {at('out')} and do not approve anything. I decide on the web page.")
     return dict(providers=[dict(id=k, name=p["name"], keys=p["keys"], model=p["model"], base_url=p["base_url"], own_address=k in OWN_ADDRESS, key=have.get(k, "")) for k, p in PROVIDERS.items()],
-                review=dict(requests=agents.requests_needed(man), **typed(ROOT, task)), rebuild=dict(requests=rebuilder.requests_needed(man)))
+                review=dict(requests=agents.requests_needed(man), **typed(WORK, task)), rebuild=dict(requests=rebuilder.requests_needed(man)))
 
 
 def typed(where, task):
@@ -694,6 +696,28 @@ def files(jid: str, path: str, download: bool = False):
     f = drawn_file(jid, path)
     # The stamp in the URL changes with every run, so previews can be cached.
     return FileResponse(f, media_type=TYPES[f.suffix], filename=f.name if download else None, headers={"Cache-Control": "private, max-age=3600"})
+
+
+# ------------------------------------------------------------ in the window of the application
+@app.post("/api/jobs/{jid}/files/{path:path}", dependencies=[Depends(local)])
+def save_copy(jid: str, path: str):
+    """Asks where the file shall go and puts a copy there. A browser does this by itself."""
+    f = drawn_file(jid, path)
+    if not WINDOW:
+        raise HTTPException(409, "Mechdraw is not running in a window of its own")
+    try:
+        return dict(saved=WINDOW.save(f))
+    except OSError as e:
+        raise HTTPException(500, f"The file could not be saved: {e.strerror}")
+
+
+@app.put("/api/window", dependencies=[Depends(local)])
+async def window_state(request: Request):
+    """The page says whether it has changes that are not saved, so that the window can ask before it closes."""
+    b = await changes_of(request, "state")
+    if WINDOW:
+        WINDOW.unsaved = bool((b.get("state") or {}).get("unsaved"))
+    return dict(app=bool(WINDOW))
 
 
 app.mount("/", StaticFiles(directory=HERE / "static", html=True), name="static")

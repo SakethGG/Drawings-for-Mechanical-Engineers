@@ -1,0 +1,113 @@
+"""Mechdraw as an application: what the page needs in a window of its own, and the parts of the application that work without one."""
+import importlib
+import json
+import os
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import ROOT
+from mechdraw import desktop
+
+LOCAL = {"X-Mechdraw": "1"}
+
+
+def put(data, jid, changed, sheets=0):
+    d = data / jid
+    (d / "out" / "png").mkdir(parents=True)
+    (d / "job.json").write_text(json.dumps(dict(id=jid, name=jid[:3], file="a.step", state="done" if sheets else "ready", secret="x")))
+    for i in range(sheets):
+        (d / "out" / "png" / f"{i + 1:02d}_X.png").write_bytes(b"png")
+    if sheets:
+        (d / "out" / "manifest.json").write_text("{}")
+        os.utime(d / "out" / "manifest.json", (changed, changed))
+        changed -= 1000                                  # the file came first, the drawings later
+    os.utime(d / "job.json", (changed, changed))
+
+
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    monkeypatch.setenv("MECHDRAW_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("MECHDRAW_WORK", str(tmp_path))
+    monkeypatch.setenv("MECHDRAW_KEEP_HOURS", "inf")
+    import mechdraw.web.app as app
+    importlib.reload(app)
+    (tmp_path / "data").mkdir()
+    put(app.DATA, "aaaaaaaaaaaaaaaa", 1_000_000)
+    put(app.DATA, "bbbbbbbbbbbbbbbb", 2_000_000, sheets=2)
+    (app.DATA / "notes").mkdir()
+    with TestClient(app.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as c:
+        c.app_module = app
+        yield c
+    monkeypatch.undo()
+    importlib.reload(app)
+
+
+def test_the_list_of_drawings(web):
+    """The last change first, nothing is deleted by age here, and other computers and other pages get no list."""
+    jobs = web.get("/api/jobs", headers=LOCAL).json()
+    assert [j["id"][0] for j in jobs] == ["b", "a"]
+    assert jobs[0]["sheets"] == 2 and jobs[0]["picture"] == "png/01_X.png" and jobs[0]["changed"] == 2_000_000
+    assert jobs[1]["sheets"] == 0 and jobs[1]["picture"] is None and "secret" not in jobs[0]
+    assert web.get("/api/jobs").status_code == 403
+    for c in (TestClient(web.app, base_url="http://127.0.0.1", client=("192.168.1.7", 50000)), TestClient(web.app, base_url="http://evil.example", client=("127.0.0.1", 50000))):
+        assert c.get("/api/jobs", headers=LOCAL).status_code == 403
+    m = web.get("/api/meta").json()
+    assert m["keep_hours"] is None and m["app"] is False
+
+
+def test_a_file_is_saved_where_the_person_wants_it(web, tmp_path, monkeypatch):
+    url, asked = "/api/jobs/bbbbbbbbbbbbbbbb/files/", []
+    assert web.post(url + "png/01_X.png", headers=LOCAL).status_code == 409             # in a browser: the browser does it
+    window = SimpleNamespace(create_file_dialog=lambda kind, directory, save_filename: asked.append(save_filename) or (str(tmp_path / "mine.png") if len(asked) == 1 else None))
+    web.app_module.WINDOW = desktop.Window(window)
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(SAVE=30)))
+    assert web.get("/api/meta").json()["app"] is True
+    assert web.post(url + "png/01_X.png", headers=LOCAL).json() == {"saved": str(tmp_path / "mine.png")}
+    assert (tmp_path / "mine.png").read_bytes() == b"png" and asked == ["01_X.png"]
+    assert web.post(url + "png/01_X.png", headers=LOCAL).json() == {"saved": None}      # changed their mind
+    assert web.post(url + "png/01_X.png").status_code == 403
+    assert web.post(url + "../job.json", headers=LOCAL).status_code in (404, 405)
+    assert web.post(url + "%2e%2e/job.json", headers=LOCAL).status_code == 404
+
+
+def test_the_window_knows_of_unsaved_changes(web):
+    web.app_module.WINDOW = w = desktop.Window(None)
+    assert web.put("/api/window", json={"state": {"unsaved": True}}, headers=LOCAL).json() == {"app": True} and w.unsaved is True
+    web.put("/api/window", json={"state": {"unsaved": False}}, headers=LOCAL)
+    assert w.unsaved is False
+    assert web.put("/api/window", json={"state": {"unsaved": True}}).status_code == 403 and w.unsaved is False
+    assert web.put("/api/window", json={"other": 1}, headers=LOCAL).status_code == 422
+
+
+def test_the_folder_of_the_person(tmp_path, monkeypatch):
+    """An AI tool of the person's own finds the guide, the skill and a Python there. Drawings stay when the application starts again."""
+    monkeypatch.setenv("MECHDRAW_HOME", str(tmp_path / "My home"))
+    where = desktop.home()
+    desktop.furnish(where)
+    (where / "data" / "mine").write_text("drawing")
+    (where / "docs" / "old.md").write_text("from an older version")
+    desktop.furnish(where)
+    assert (where / "data" / "mine").read_text() == "drawing" and not (where / "docs" / "old.md").exists()
+    for f in ("AGENTS.md", "CLAUDE.md", "docs/DRAFTING_RULES.md", ".claude/skills/cad-drawings/SKILL.md"):
+        assert (where / f).read_bytes() == (ROOT / f).read_bytes()
+    if os.name != "nt":
+        r = subprocess.run([where / ".venv" / "bin" / "python", "-c", "import sys; print(sys.executable, sys.argv[1])", "a b"], capture_output=True, text=True)
+        assert r.stdout.strip() == f"{sys.executable} a b"
+
+
+def test_the_server_inside(tmp_path):
+    """It answers at an address of its own, a second one takes the next port, and stop() ends it."""
+    code = """if 1:
+        import sys, urllib.request
+        from mechdraw import desktop
+        a, b = desktop.Service(), desktop.Service()
+        one, two = a.start(), b.start()
+        print(one != two, one.startswith("http://127.0.0.1:"), b"Mechdraw" in urllib.request.urlopen(one).read(), a.busy())
+        a.stop(), b.stop()
+        print(a.thread.is_alive(), b.thread.is_alive())"""
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, cwd=ROOT, env=os.environ | {"MECHDRAW_DATA": str(tmp_path)})
+    assert r.stdout.split() == ["True", "True", "True", "False", "False", "False"], r.stderr

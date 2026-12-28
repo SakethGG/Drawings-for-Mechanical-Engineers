@@ -531,6 +531,6 @@ export function createEditor({ S, el, api, toast, guard, follow, service, V, fit
   $('#view').addEventListener('pointerleave', () => { if (E.on && E.state && !E.drag) { E.hot = E.spot = null; overlay(); } });
   addEventListener('beforeunload', e => { if (E.on && dirty()) e.preventDefault(); });
   const turn = () => { me.opened = guard(open)(); };
-  const me = { opened: null, enter, leave, turn, save, actions, down, move, up, key, scaled: overlay, get on() { return E.on; }, get ready() { return E.on && !!S.job?.editable; } };
+  const me = { opened: null, enter, leave, turn, save, actions, down, move, up, key, scaled: overlay, get on() { return E.on; }, get unsaved() { return E.on && dirty(); }, get ready() { return E.on && !!S.job?.editable; } };
   return me;
 }
