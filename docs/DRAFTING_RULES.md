@@ -176,3 +176,15 @@ drawings of such parts do [J]. The checker reports it as `limited-dimension` and
 | All other sizes fall under a general tolerance | Title block: `ISO 2768-m`, or the text of the person. Without one it says `NOT YET ASSIGNED` | general-tolerance |
 
 Not done yet: a stack-up along a chain of sizes, tolerances in hole tables, material conditions, and limits for threads. See [`ROADMAP.md`](ROADMAP.md).
+
+## 12. Changes made by hand
+
+A person may change a finished sheet ([`EDITING.md`](EDITING.md)). The rules above hold for that sheet as well. These come on top:
+
+| Rule | How it is done here | Check |
+| --- | --- | --- |
+| Shapes and numbers stay those of the model | There are no free lines, and a number cannot be typed over. A size that is added runs between places of the drawn part and is measured there | tests |
+| What was taken off is said | The report names each size. If nothing else on the sheet gives it, the feature counts as without a size, too | taken-off, dimension-missing |
+| A text that was rewritten is said when a number of the model is gone from it | | reworded |
+| A change is done again when the set is drawn again, or reported | It is stored by the name of the mark and its place on the part | edit-lost |
+| A tolerance typed by hand is accepted by the person who types it | It does not need a second approval. Tolerances that come from anywhere else still do | tolerance-not-approved |

@@ -245,7 +245,7 @@ def check_sheet(sh, opts):
         add("error" if min(tight) < 1 else "warning", "dimension-on-outline", f"{plural(len(tight), 'dimension line')} too close to an outline: {min(tight):.1f} mm")
 
     # ---- dimensions
-    seen = Counter((d["axis"], d["value"], d["view"], d.get("at")) for d in sh.dims if d["kind"] == "linear")
+    seen = Counter((d["axis"], d["value"], d["view"], tuple(d.get("at") or ())) for d in sh.dims if d["kind"] == "linear")
     for (ax, v, view, _), n in seen.items():             # equal sizes at two different places are two sizes
         if n > 1:
             add("warning", "duplicate-dimension", f"{ax} {v:g} is given {n} times in the {view} view")
@@ -291,7 +291,10 @@ def check_sheet(sh, opts):
         lost = [L for L in q["datums"] if L not in on_sheet]
         if lost:
             add("error", "tolerance-datum", f"{q['text']} refers to datum {', '.join(lost)}, which is not on this sheet")
+    by_hand = sh.meta.get("hand") or {}
     for t in written:
+        if t in by_hand.get("texts", ()):                # the person has typed this one, see edit.py
+            continue
         rest = t
         for q in sorted(wanted, key=lambda q: -len(q["text"])):
             rest = rest.replace(q["text"], "")
@@ -310,6 +313,15 @@ def check_sheet(sh, opts):
         else:
             add("warning", "tolerance-exact", f"{q['text']} leads to a hole with a position tolerance and has a tolerance of its own. One of the two is too much")
 
+    # ---- changes by hand
+    gone = [q["name"].removeprefix("the size ").removeprefix("the note ") for q in by_hand.get("removed", ()) if q["size"]]
+    if gone:
+        add("warning", "taken-off", f"{plural(len(gone), 'size')} taken off by hand, so the sheet does not say {'it' if len(gone) == 1 else 'them'} any more: {', '.join(gone[:12])}")
+    for old, new in by_hand.get("reworded", ()):
+        add("warning", "reworded", new if old == "notes" else f"written by hand: {new!r}. The model gave {old!r}")
+    for _, t in by_hand.get("lost", ()):
+        add("error", "edit-lost", f"{t}. This change could not be done again: repeat it, or forget it")
+
     # ---- title block
     if sh.meta.get("kind") == "part" and not sh.meta.get("material"):
         add("warning", "material", "material is not specified")
@@ -326,35 +338,46 @@ def check_sheet(sh, opts):
 
 
 def check_set(sheets, asm, opts):
-    """Per-sheet checks plus agreement between the parts list, the balloons and the detail sheets."""
-    out = [f for s in sheets for f in check_sheet(s, opts)]
+    """Per-sheet checks, agreement between the sheets, and copies of a part in the same place."""
+    return [f for s in sheets for f in check_sheet(s, opts)] + agreement(sheets, asm.parts, opts) + same_place(asm)
 
-    def add(level, rule, msg):
-        out.append(dict(sheet="SET", title="", page=None, level=level, rule=rule, message=msg))
+
+def _of_set(level, rule, msg):
+    return dict(sheet="SET", title="", page=None, level=level, rule=rule, message=msg)
+
+
+def agreement(sheets, parts, opts):
+    """Do the parts list, the balloons and the detail sheets say the same? parts: anything with id, item, name and kind."""
+    out = []
+    add = lambda *a: out.append(_of_set(*a))
     nums = Counter(s.number + str(s.meta.get("sheet_no")) for s in sheets)
     for n, k in nums.items():
         if k > 1:
             add("error", "sheet-number", f"sheet number {n} is used {k} times")
     if any(s.bom for s in sheets):
         listed = Counter(i for s in sheets for i in s.bom)
-        for p in asm.parts:
+        for p in parts:
             if listed[p.item] != 1:
                 add("error", "parts-list", f"item {p.item} ({p.name}) appears {listed[p.item]} times in the parts list")
         if any(s.meta.get("expect_balloons") for s in sheets):
             seen = {b for s in sheets for b in s.balloons}
-            for p in asm.parts:
+            for p in parts:
                 if p.item not in seen:
                     add("warning", "balloons", f"item {p.item} ({p.name}) has no balloon: it is hidden in the exploded view")
-            for b in seen - {p.item for p in asm.parts}:
+            for b in seen - {p.item for p in parts}:
                 add("error", "balloons", f"balloon {b} has no parts list row")
-    place = Counter((i.part.id, *(round(i.trsf.Value(r, c), 3) + 0.0 for r in (1, 2, 3) for c in (1, 2, 3, 4))) for i in asm.instances)
+    if opts.part_sheets:
+        drawn = {s.meta.get("part") for s in sheets}
+        for p in parts:
+            if p.kind == "make" and p.id not in drawn:
+                add("error", "detail-missing", f"{p.name} is a made part without a detail drawing")
+    return out
+
+
+def same_place(asm):
+    out, place = [], Counter((i.part.id, *(round(i.trsf.Value(r, c), 3) + 0.0 for r in (1, 2, 3) for c in (1, 2, 3, 4))) for i in asm.instances)
     for p in asm.parts:
         n = sum(k - 1 for (pid, *_), k in place.items() if pid == p.id)
         if n:
-            add("warning", "same-place", f"item {p.item} ({p.name}) lies {n} time(s) exactly on another copy of itself: check the model and the quantity")
-    if opts.part_sheets:
-        drawn = {s.meta.get("part") for s in sheets}
-        for p in asm.parts:
-            if p.kind == "make" and p.id not in drawn:
-                add("error", "detail-missing", f"{p.name} is a made part without a detail drawing")
+            out.append(_of_set("warning", "same-place", f"item {p.item} ({p.name}) lies {n} time(s) exactly on another copy of itself: check the model and the quantity"))
     return out

@@ -77,9 +77,10 @@ def _same(numbers, step):
 
 
 def deviations(upper, lower, units="mm", places=0):
-    """"±0.1", "+0.030/0". places: fewest decimals."""
+    """"±0.1", "+0.030/0". places: fewest decimals. In inches there are four, or as many as asked for."""
     if units == "in":
-        upper, lower, places = round(upper / 25.4, 4), round(lower / 25.4, 4), 4
+        places = places or 4
+        upper, lower = round(upper / 25.4, max(places, 4)), round(lower / 25.4, max(places, 4))
     u, l = _same((upper, lower), places)
     text = f"±{u[1:]}" if abs(upper + lower) < 5e-6 and upper > 0 else f"{u}/{l}"
     return re.sub(r"(?<![\d.])0\.", ".", text) if units == "in" else text
@@ -114,7 +115,8 @@ def size_limits(kind, nominal, value):
 def size_text(kind, nominal, value, units="mm"):
     """What follows the number of a size: " H7 (+0.030/0)", " ±0.1"."""
     up, lo, cls = size_limits(kind, nominal, value)
-    return f" {cls} ({deviations(up, lo, units, 3)})" if cls else " " + deviations(up, lo, units)
+    limits_ = deviations(up, lo, units, 4 if units == "in" else 3) if cls else deviations(up, lo, units)
+    return f" {cls} ({limits_})" if cls else f" {limits_}"
 
 
 def frame_text(symbol, value, datums, units="mm", round_zone=False):

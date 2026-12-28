@@ -7,6 +7,7 @@ import re
 import traceback
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import __version__, jobs
 from .loader import load_step, number
@@ -82,20 +83,22 @@ def safe_name(s):
     return re.sub(r"[^A-Za-z0-9._-]+", "_", s).strip("_")[:90]
 
 
-def generate(path, out_dir, opts=None, name="", progress=None, workers=None, only=None):
+def generate(path, out_dir, opts=None, name="", progress=None, workers=None, only=None, keep=False):
     """Create the drawing set in `out_dir`. Returns the manifest (also written to manifest.json).
 
     only: optional list of part ids; draws just those detail sheets, for quick iteration.
+    keep: `out_dir` holds a finished set. The sheets of `only` take the place of the old ones in it, all others stay as they are.
     """
-    from .backends import pdf_to_png, write_pdf
-    from .qa import check_set
-    from .rebuild import words
+    from . import edit
+    from .qa import same_place
     say = progress or (lambda f, m: None)
     opts = opts if isinstance(opts, Options) else Options.from_dict(opts or {})
     out = Path(out_dir)
+    old = edit.base(out) if keep else None
     out.mkdir(parents=True, exist_ok=True)
     say(0.02, "Reading the STEP file")
-    asm = load_step(path, name)
+    asm = load_step(path, name or (old.name if old else ""))
+    cad = {p.id: dict(name=p.name, material=p.material, finish=p.finish) for p in asm.parts}
     apply_overrides(asm, opts)
     say(0.10, f"Found {len(asm.parts)} unique parts, {len(asm.instances)} in total")
     survey, threads, fits, bolts, seats = None, {}, {}, {}, {}
@@ -130,52 +133,127 @@ def generate(path, out_dir, opts=None, name="", progress=None, workers=None, onl
             else:
                 asm_sheets = r
             say(0.12 + 0.68 * done / len(todo), f"Drew {label.lower()} ({done} of {len(todo)})")
-        sheets = asm_sheets + [part_sheets[p.id] for p in make if p.id in part_sheets]
+        if old and failures:                             # the set is still whole, so leave it alone
+            m = failures[0]["message"]
+            raise ValueError(m.removeprefix("ValueError: ")) if m.startswith("ValueError: ") else RuntimeError(m)
+        sheets = [part_sheets.get(s.meta.get("part"), s) for s in old.sheets] if old else asm_sheets + [part_sheets[p.id] for p in make if p.id in part_sheets]
         if not sheets:
             raise RuntimeError("No sheet could be generated: " + "; ".join(f["message"] for f in failures))
         renumber(sheets)
+        parts = [dict(id=p.id, item=p.item, number=p.number, name=p.name, qty=p.qty, kind=p.kind, category=p.category, material=p.material, finish=p.finish,
+                      size=[round(x, 2) for x in p.size], volume=p.volume, cad=cad[p.id]) for p in asm.parts]
         say(0.82, "Checking the sheets")
-        report = failures + [f for f in check_set(sheets, asm, opts) if not (only and f["rule"] == "detail-missing")
-                             and not (f["rule"] == "detail-missing" and any(x["title"] in f["message"] for x in failures))]
-        say(0.86, "Writing files")
-        fm = sorted({f for f in opts.formats if f != "png"} | {"svg"})
-        written = dict(pool.run({i: (_export, sh, str(out), fm) for i, sh in enumerate(sheets)}))
+        (out / UNFINISHED).touch()
+        edit.store(out, sheets, asm.name, parts, failures + same_place(asm))
+        return publish(out, SimpleNamespace(name=asm.name, sheets=sheets, parts=parts, found=failures + same_place(asm)), opts, edit.load(out), say, pool, None if old else only)
+
+
+UNFINISHED = "unfinished"                                # this file is there while a set is written. If it stays, somebody stopped it half way
+
+
+def publish(out, base, opts, edits, say=lambda f, m: None, pool=None, only=None, changed=None):
+    """Lay the changes made by hand over the sheets, check them and write all files. Returns the manifest.
+
+    base: SimpleNamespace(name, sheets, parts, found), as edit.base gives it. changed: numbers of the sheets whose files are not right
+    any more. All others keep the files that they have."""
+    from . import edit
+    from .backends import pdf_to_png, write_pdf
+    from .qa import agreement, check_sheet
+    from .rebuild import words
+    from .standards import scale_text
+    out, before = Path(out), {}
+    (out / UNFINISHED).touch()
+    if changed is not None:
+        before = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    sheets = [edit.apply(s, edits["sheets"].get(k) or {}, opts) for k, s in edit.keyed(base.sheets).items()]
+    say(0.82, "Checking the sheets")
+    failed = [f["title"] for f in base.found if f["rule"] == "generation-failed"]
+    report = base.found + [f for s in sheets for f in check_sheet(s, opts)]
+    report += [f for f in agreement(sheets, [SimpleNamespace(**p) for p in base.parts], opts) if f["rule"] != "detail-missing" or not only and not any(t in f["message"] for t in failed)]
+    lost = [k for k in edits["sheets"] if k not in edit.keyed(base.sheets)]
+    if lost and not only:
+        report.append(dict(sheet="SET", title="", page=None, level="warning", rule="edit-lost", message=f"changes made by hand wait for sheets that this set does not have: {', '.join(lost)}"))
+    say(0.86, "Writing files")
+    fm = sorted({f for f in opts.formats if f != "png"} | {"svg"})
+    todo = [i for i in range(len(sheets)) if changed is None or i in changed]
+    if pool:
+        written = dict(pool.run({i: (_export, sheets[i], str(out), fm) for i in todo}))
+    else:
+        written = {i: _export(sheets[i], str(out), fm) for i in todo}
     for r in written.values():
         if isinstance(r, Exception):
             raise r
-    files = [written[i] for i in range(len(sheets))]
-    rows = []
-    base = safe_name(f"{asm.name}_drawings")
-    write_pdf(sheets, out / f"{base}.pdf", f"{asm.name} drawing set")
+    files = [written[i] if i in written else before["sheets"][i]["files"] for i in range(len(sheets))]
+    for i in written if before else ():                  # a part with a new name has new file names
+        for f in set(before["sheets"][i]["files"].values()) - set(files[i].values()):
+            if Path(f).stem != Path(files[i]["svg"]).stem:
+                (out / f).unlink(missing_ok=True)
+    rows, stem = [], safe_name(f"{base.name}_drawings")
+    write_pdf(sheets, out / f"{stem}.pdf", f"{base.name} drawing set")
     (out / "png").mkdir(exist_ok=True)
-    for i, (sh, fl, png) in enumerate(zip(sheets, files, pdf_to_png(out / f"{base}.pdf", 110))):
-        stem = Path(fl["svg"]).stem
-        (out / "png" / f"{stem}.png").write_bytes(png)
+    for i, png in zip(todo, pdf_to_png(out / f"{stem}.pdf", 110, todo)):
+        (out / "png" / f"{Path(files[i]['svg']).stem}.png").write_bytes(png)
+    for i, (sh, fl) in enumerate(zip(sheets, files)):
+        hand = sh.meta.get("hand") or {}
         rows.append(dict(page=i + 1, number=sh.number, title=sh.title, kind=sh.meta.get("kind"), part=sh.meta.get("part"),
-                         size=sh.size_name, scale=sh.scale, files={**fl, "png": f"png/{stem}.png"}, plan=sh.meta.get("plan"),
+                         size=sh.size_name, scale=scale_text(sh.scale), files={**fl, "png": f"png/{Path(fl['svg']).stem}.png"}, plan=sh.meta.get("plan"),
                          views=[v["name"] for v in sh.views], dimensions=len(sh.dims), datums=sh.datums, no_size=sh.meta.get("no_size", []),
-                         features=sh.meta.get("features", []), tolerances=sh.meta.get("tolerances", []), words=words(sh) if sh.meta.get("part") else []))
-    from .standards import scale_text
-    for r in rows:
-        r["scale"] = scale_text(r["scale"])
+                         features=sh.meta.get("features", []), tolerances=sh.meta.get("tolerances", []), words=words(sh) if sh.meta.get("part") else [],
+                         by_hand={say: n for say, k in (("moved", "moved"), ("reworded", "worded"), ("added", "added"), ("taken off", "removed"), ("lost", "lost"))
+                                  if (n := hand.get(k) if isinstance(hand.get(k), int) else len(hand.get(k) or ()))}))
     errs = sum(f["level"] == "error" for f in report)
-    man = dict(version=__version__, name=asm.name, set_pdf=f"{base}.pdf", sheets=rows, qa=report,
-               summary=dict(sheets=len(rows), errors=errs, warnings=len(report) - errs, parts=len(asm.parts), instances=len(asm.instances)),
-               parts=[dict(id=p.id, item=p.item, number=p.number, name=p.name, qty=p.qty, kind=p.kind, category=p.category, material=p.material, finish=p.finish,
-                          size=[round(x, 2) for x in p.size]) for p in asm.parts],
-               options=opts.to_dict())
-    (out / "manifest.json").write_text(json.dumps(man, indent=2), encoding="utf-8")
+    man = dict(version=__version__, name=base.name, set_pdf=f"{stem}.pdf", sheets=rows, qa=report,
+               summary=dict(sheets=len(rows), errors=errs, warnings=len(report) - errs, parts=len(base.parts), instances=sum(p["qty"] for p in base.parts)),
+               parts=[{k: v for k, v in p.items() if k not in ("volume", "cad")} for p in base.parts], options=opts.to_dict(), zip=f"{stem}.zip")
     (out / "qa_report.md").write_text(qa_markdown(man), encoding="utf-8")
-    with zipfile.ZipFile(out / f"{base}.zip", "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(out / f"{base}.pdf", f"{base}.pdf")
+    with zipfile.ZipFile(out / f"{stem}.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(out / f"{stem}.pdf", f"{stem}.pdf")
         z.write(out / "qa_report.md", "qa_report.md")
         for r in rows:
             for k, f in r["files"].items():
                 if k in opts.formats:
                     z.write(out / f, f)
-    man["zip"] = f"{base}.zip"
-    (out / "manifest.json").write_text(json.dumps(man, indent=2), encoding="utf-8")
+    t = out / "manifest.tmp"
+    t.write_text(json.dumps(man, indent=2), encoding="utf-8")
+    t.replace(out / "manifest.json")
+    (out / UNFINISHED).unlink()
     say(1.0, "Done")
+    return man
+
+
+def _retitled(out, b, opts):
+    from . import edit
+    sheets, parts = edit.retitle(b, opts)
+    (out / UNFINISHED).touch()
+    edit.store(out, sheets, b.name, parts, b.found)
+    return SimpleNamespace(name=b.name, sheets=sheets, parts=parts, found=b.found)
+
+
+def rewrite(out, opts, edits=None, progress=None):
+    """Write a finished set again after changes by hand, without the model. opts: with new texts for the title block, or as they were.
+    edits: the list of changes, or nothing for the one that is saved. Only sheets that differ get new files."""
+    from . import edit
+    out, opts = Path(out), opts if isinstance(opts, Options) else Options.from_dict(opts or {})
+    was, b = edit.load(out), edit.base(out)
+    edits = edits or was
+    for c in edits["sheets"].values():
+        edit.check(c)
+    old = json.loads((out / "manifest.json").read_text(encoding="utf-8"))["options"]
+    odd = [k for k, v in opts.to_dict().items() if v != old.get(k) and k not in edit.TITLE + ("parts",)]
+    odd += [f"parts.{p}.{k}" for p in {*opts.parts, *old["parts"]} for k in {*(opts.parts.get(p) or {}), *(old["parts"].get(p) or {})} - {*edit.OF_PART}
+            if (opts.parts.get(p) or {}).get(k) != (old["parts"].get(p) or {}).get(k)]
+    if odd:
+        raise ValueError(f"The set has to be drawn again to change {', '.join(sorted(odd))}")
+    edits = edits | dict(sheets=edits["sheets"] | {k: edit.anchored(s, edits["sheets"][k]) for k, s in edit.keyed(b.sheets).items() if k in edits["sheets"]})
+    keys, changed = list(edit.keyed(b.sheets)), None
+    if (out / UNFINISHED).exists():                      # nobody knows which files are right, so all are written
+        b, changed = b if opts.to_dict() == old else _retitled(out, b, opts), list(range(len(keys)))
+    elif opts.to_dict() == old:
+        changed = [i for i, k in enumerate(keys) if (edits["sheets"].get(k) or {}) != (was["sheets"].get(k) or {})]
+    else:
+        b, changed = _retitled(out, b, opts), list(range(len(keys)))
+    man = publish(out, b, opts, edits, progress or (lambda f, m: None), changed=changed)
+    edit.save(out, edits)
     return man
 
 
@@ -197,7 +275,9 @@ def qa_markdown(man):
             L += [f"## {lv.capitalize()}s", "", "| Sheet | Rule | Finding |", "|---|---|---|"]
             L += [f"| {f['sheet']} {f['title']} | {f['rule']} | {f['message'].replace('|', '/')} |" for f in fs] + [""]
     given = sum(len(s.get("tolerances", [])) for s in man["sheets"])
-    o = man["options"]
+    o, hand = man["options"], [s for s in man["sheets"] if s.get("by_hand")]
+    if hand:
+        L.append("Changed by hand: " + "; ".join(f"{s['number']} ({', '.join(f'{n} {k}' for k, n in s['by_hand'].items())})" for s in hand) + ".")
     L.append(f"{given} tolerance(s) and marks on the sheets, each one approved by a person." if given else "No tolerances are assigned to single sizes.")
     if not o.get("general_tolerance"):
         L.append("The general tolerance is not assigned yet.")
