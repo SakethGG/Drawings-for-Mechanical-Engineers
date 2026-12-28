@@ -1789,11 +1789,23 @@ class Dims:
         view, o, F = self.views[v], self.home(v)[ax], self.F
         if o != self.p.origin[ax]:                       # the place of the hole itself is given in the other view
             items = [i for i in items if abs(i.v - o) > 5e-3]
+        hor = self.in_plane(v, ax)[0] == 0
+        ends = ("bottom", "top") if hor else ("left", "right")
+
+        def apart(i, k):
+            """Extension lines too close to each other: can one go out on this side of the view and the other on that side?"""
+            (a0, a1), (b0, b1) = ([f(self.pt(v, c)[1 if hor else 0] for b in q.box for c in (b[:3], b[3:])) for f in (min, max)] for q in (i, k))
+            to = ends if a1 < b0 + 1e-3 else ends[::-1] if b1 < a0 + 1e-3 else None
+            if not to or getattr(i, "to", to[0]) != to[0] or getattr(k, "to", to[1]) != to[1]:
+                return False
+            i.to, k.to = to
+            return True
         # Offsets too small to read at this scale, or almost on top of a more important one, stay with the model.
         items.sort(key=lambda i: -i.w)
         keep = []
         for i in items:
-            near = min([abs(i.v - o)] + [abs(i.v - k.v) for k in keep]) * view.s
+            near = min([abs(i.v - o)] + [abs(i.v - k.v) for k in keep if (i.v - k.v) * view.s >= LINE_GAP or (k.v - i.v) * view.s >= LINE_GAP
+                                         or i.w >= 60 or i.given or not apart(i, k)]) * view.s
             twin = any((i.v - o) * (k.v - o) < 0 and 6e-3 < abs(i.v + k.v - 2 * o) < 0.25 for k in keep)     # almost a mirror image
             if not self.p.turned and (i.w < 60 and near < LINE_GAP or i.w < 30 and twin):
                 if not i.given:
@@ -1803,7 +1815,6 @@ class Dims:
         items = keep
         if not items:
             return
-        hor = self.in_plane(v, ax)[0] == 0
         sg = items[0].sg
         d0 = self.side(v, hor)
         d1 = {"bottom": "top", "top": "bottom", "left": "right", "right": "left"}[d0]
@@ -1857,13 +1868,13 @@ class Dims:
             want(p.v - q.v, p.what)
             if abs(p.v - F.box[ax + 3]) < 6e-3 and abs(q.v - F.box[ax]) < 6e-3:
                 self.overall[ax] = (v, None)
-            sd = nearer(p.box, q.box)
+            sd = getattr(p, "to", None) or getattr(q, "to", None) or nearer(p.box, q.box)
             view.dim(sd, q.v * sg, p.v * sg, self._start(v, q.box, hor, sd), self._start(v, p.box, hor, sd), p.v - q.v, axis=AX[ax])
 
         # Each remaining location goes to the side it can reach without crossing the part.
         sides = {d0: [], d1: []}
         for i in items:
-            sides[d0 if i.w >= 100 else nearer(i.box)].append(i)
+            sides[getattr(i, "to", None) or (d0 if i.w >= 100 else nearer(i.box))].append(i)
         both = self._walls(ax) if style == "auto" else ()
         room = (view.body[2 if hor else 3] - view.body[0 if hor else 1]) * 1.1 + 14
         base_max = max(3, round((6 if hor else 5) * self.density))

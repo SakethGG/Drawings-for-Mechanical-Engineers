@@ -276,6 +276,15 @@ def test_a_wall_hidden_behind_one_at_the_same_height_gets_its_own_size():
     assert ("y", 24) in places(sheet, "front") and ("y", 24) in places(sheet, "back")
 
 
+def test_two_sizes_too_close_together_leave_on_opposite_sides():
+    """At 1:2 the sides of the windows, 24 and 26 wide, are 0.5 mm apart on paper. Neither window is left out: one is given on the left."""
+    sheet, plan, opts = S.draw(S.two_windows(), scale="1:2", parts={"P001": {"plan": AS_IT_STANDS}})
+    assert {("y", 24), ("y", 26)} <= places(sheet, "front") and complete(sheet, opts)
+    body = next(v["body"] for v in sheet.views if v["name"] == "front")
+    x = lambda t: [p.x for p in sheet.prims if getattr(p, "s", "") == t and p.rot]
+    assert min(x("24")) < body[0] and min(x("26")) > body[2]
+
+
 def test_a_bore_with_a_ledge_at_its_end_is_not_a_through_hole():
     """The opening in the floor is square, so the round part of the hole stops at the floor."""
     body = S.cut(S.box(60, 60, 20), S.cyl(30, 12, (30, 30, 8)), S.box(10, 10, 8, (25, 25, 0)))
