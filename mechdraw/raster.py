@@ -16,8 +16,9 @@ from OCP.TopoDS import TopoDS
 from .loader import bbox, explore
 
 
-def mesh(shape, rel=0.001, ang=0.12, floor=1e-3):
-    """(vertices Nx3, triangles Mx3) in the shape's own coordinates. `floor` is the finest deflection worth having."""
+def mesh(shape, rel=0.001, ang=0.12, floor=1e-3, faces=False):
+    """(vertices Nx3, triangles Mx3) in the shape's own coordinates. `floor` is the finest deflection worth having.
+    faces: also the number of the face that each triangle belongs to, in the order of `explore`."""
     b = bbox(shape)
     diag = math.dist(b[:3], b[3:]) or 1
     if diag * rel < floor and floor > 1e-3:          # a small part of a big scene
@@ -29,8 +30,8 @@ def mesh(shape, rel=0.001, ang=0.12, floor=1e-3):
     if BRepMesh_IncrementalMesh(shape, q).GetStatusFlags():
         q.MeshAlgo = IMeshTools_MeshAlgoType_Watson
         BRepMesh_IncrementalMesh(shape, q)
-    V, T, base = [], [], 0
-    for f in explore(shape, TopAbs_FACE):
+    V, T, K, base = [], [], [], 0
+    for k, f in enumerate(explore(shape, TopAbs_FACE)):
         loc = TopLoc_Location()
         t = BRep_Tool.Triangulation_s(TopoDS.Face_s(f), loc)
         if t is None:
@@ -46,10 +47,11 @@ def mesh(shape, rel=0.001, ang=0.12, floor=1e-3):
             q = q[:, ::-1]
         V.append(P)
         T.append(q + base)
+        K.append(np.full(len(q), k))
         base += n
     if not V:
-        return np.zeros((0, 3)), np.zeros((0, 3), int)
-    return np.vstack(V), np.vstack(T)
+        V, T, K = [np.zeros((0, 3))], [np.zeros((0, 3), int)], [np.zeros(0, int)]
+    return (np.vstack(V), np.vstack(T)) + ((np.concatenate(K),) if faces else ())
 
 
 def matrix(trsf):
@@ -149,6 +151,56 @@ def shade_png(ID, S, colors):
     b = io.BytesIO()
     Image.fromarray((im[::-1] * 255).astype(np.uint8), "RGBA").save(b, "PNG")
     return b.getvalue()
+
+
+@njit(cache=True)
+def nearest(P, A, B, C):
+    """Distance from each point to the closest of the triangles."""
+    M = (A + B + C) / 3
+    n = len(A)
+    R = np.empty(n)
+    for i in range(n):
+        R[i] = math.sqrt(max(((A[i] - M[i]) ** 2).sum(), ((B[i] - M[i]) ** 2).sum(), ((C[i] - M[i]) ** 2).sum()))
+    out = np.empty(len(P))
+    for k in range(len(P)):
+        x, y, z = P[k]
+        best = 1e30
+        for i in range(n):
+            d = math.sqrt((x - M[i, 0]) ** 2 + (y - M[i, 1]) ** 2 + (z - M[i, 2]) ** 2) - R[i]
+            if d >= best:
+                continue
+            a, b, c = A[i], B[i], C[i]                   # closest point of a triangle, by regions
+            abx, aby, abz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+            acx, acy, acz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+            apx, apy, apz = x - a[0], y - a[1], z - a[2]
+            d1, d2 = abx * apx + aby * apy + abz * apz, acx * apx + acy * apy + acz * apz
+            bpx, bpy, bpz = x - b[0], y - b[1], z - b[2]
+            d3, d4 = abx * bpx + aby * bpy + abz * bpz, acx * bpx + acy * bpy + acz * bpz
+            cpx, cpy, cpz = x - c[0], y - c[1], z - c[2]
+            d5, d6 = abx * cpx + aby * cpy + abz * cpz, acx * cpx + acy * cpy + acz * cpz
+            va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
+            if d1 <= 0 and d2 <= 0:
+                v, w = 0.0, 0.0
+            elif d3 >= 0 and d4 <= d3:
+                v, w = 1.0, 0.0
+            elif d6 >= 0 and d5 <= d6:
+                v, w = 0.0, 1.0
+            elif vc <= 0 and d1 >= 0 and d3 <= 0 and d1 > d3:
+                v, w = d1 / (d1 - d3), 0.0
+            elif vb <= 0 and d2 >= 0 and d6 <= 0 and d2 > d6:
+                v, w = 0.0, d2 / (d2 - d6)
+            elif va <= 0 and d4 - d3 >= 0 and d5 - d6 >= 0 and (d4 - d3) + (d5 - d6) > 0:
+                w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+                v = 1 - w
+            else:
+                s = va + vb + vc
+                if s <= 0:
+                    continue                             # a sliver without area: its neighbours have the same edges
+                v, w = vb / s, vc / s
+            qx, qy, qz = apx - v * abx - w * acx, apy - v * aby - w * acy, apz - v * abz - w * acz
+            best = min(best, math.sqrt(qx * qx + qy * qy + qz * qz))
+        out[k] = best
+    return out
 
 
 def deepest(mask):

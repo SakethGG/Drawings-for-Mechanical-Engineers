@@ -89,6 +89,7 @@ def generate(path, out_dir, opts=None, name="", progress=None, workers=None, onl
     """
     from .backends import pdf_to_png, write_pdf
     from .qa import check_set
+    from .rebuild import words
     say = progress or (lambda f, m: None)
     opts = opts if isinstance(opts, Options) else Options.from_dict(opts or {})
     out = Path(out_dir)
@@ -153,7 +154,7 @@ def generate(path, out_dir, opts=None, name="", progress=None, workers=None, onl
         rows.append(dict(page=i + 1, number=sh.number, title=sh.title, kind=sh.meta.get("kind"), part=sh.meta.get("part"),
                          size=sh.size_name, scale=sh.scale, files={**fl, "png": f"png/{stem}.png"}, plan=sh.meta.get("plan"),
                          views=[v["name"] for v in sh.views], dimensions=len(sh.dims), datums=sh.datums, no_size=sh.meta.get("no_size", []),
-                         features=sh.meta.get("features", []), tolerances=sh.meta.get("tolerances", [])))
+                         features=sh.meta.get("features", []), tolerances=sh.meta.get("tolerances", []), words=words(sh) if sh.meta.get("part") else []))
     from .standards import scale_text
     for r in rows:
         r["scale"] = scale_text(r["scale"])
