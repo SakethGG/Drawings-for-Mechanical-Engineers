@@ -1,6 +1,7 @@
 """The rebuild check: a part is built again from what is printed on its sheet, and compared with the model."""
 import copy
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -9,7 +10,7 @@ import sys
 import pytest
 from conftest import ROOT
 from fake_ai import KEY, Fake
-from readings import MM, READINGS, step
+from readings import MM, READINGS, poly, step
 from test_review import LOCAL, job, post, web  # noqa: F401  (job and web are fixtures)
 from test_web import wait
 
@@ -56,7 +57,6 @@ def test_everything_else_is_refused(text):
 
 def test_an_arm_is_a_belt_around_a_circle_and_two_corners():
     """Checked against the area of its three pieces: a triangle, two right triangles at the tangent points, and the sector between them."""
-    import math
     loop = dict(kind="hull", points=[dict(a="0", b="0", r="17"), dict(a="62", b="26"), dict(a="62", b="-26")])
     body, _ = rebuild.build(dict(steps=[dict(what="Arm", op="add", shape="extrude", axis="z", **{"from": "0"}, to="1", profile=[loop])]), ["R17", "62", "26", "1"])
     far = math.hypot(62, 26)
@@ -76,6 +76,17 @@ def test_the_sheets_say_enough(parts, title):
     r = judge(parts, title, READINGS[title])
     assert r.get("same"), r.get("refused") or r["differences"]
     assert r["rebuilt"] == pytest.approx(r["volume"], rel=2e-3 if parts[title][2]["units"] == "in" else 1e-6)
+
+
+def test_a_fillet_goes_into_inside_corners_only():
+    """A block 10 high on a plate: the four edges at its foot are inside corners, the four edges of the plate at the same height are not."""
+    block = lambda what, a, lo, hi: step(what, "add", "extrude", "z", lo, hi, profile=poly((f"-{a}/2", f"-{a}/2"), (f"{a}/2", f"-{a}/2"), (f"{a}/2", f"{a}/2"), (f"-{a}/2", f"{a}/2")))
+    steps = [block("Plate", "50", "0", "10"), block("Block", "20", "10", "10+10")]
+    texts = ["50", "20", "10", "R3"]
+    volume = lambda *more: rebuild._volume(rebuild.build(dict(steps=[*steps, *more]), texts)[0])[0]
+    fillet = dict(what="Fillet", op="round", size="3", edges=[dict(z="10", side="corner")])
+    foot, corners = 4 * 20 * (9 - 9 * math.pi / 4), 8 * (22.5 - 27 * math.pi / 4)           # four straight fillets, which meet in a mitre
+    assert volume(fillet) - volume() == pytest.approx(foot + corners, rel=1e-4)
 
 
 def change(title, n, **new):

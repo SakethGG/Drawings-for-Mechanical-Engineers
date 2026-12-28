@@ -60,7 +60,7 @@ Steps, built one after the other into a single solid. Empty text means that a fi
 - shape hole: at lists the centres. from is the end where the drill enters, to is the other end. d. For a thread d is its diameter and pitch its pitch. cbore_d and cbore_depth, csk_d and csk_angle lie at the end "from". tip is the angle of a pointed bottom, only if the sheet gives it.
 - copies: repeats the shape. circle: count copies about the axis through a, b, spread over step degrees (360 for a full circle). line: count copies, step apart along the axis. mirror: about the plane at step across the axis.
 - turn: turns the shape by angle degrees about the axis through a, b before it is copied, against the clock when the axis points at you.
-- round and bevel: size, for bevel also angle (45 if empty), and edges: those on which x, y or z has the value given. along keeps only straight edges in that direction, d only circles of that diameter, side "outer" only the outline of a face and "inner" only the openings in it. They work on what is there at that point, so chamfer an outline before you drill the holes.
+- round and bevel: size, for bevel also angle (45 if empty), and edges: those on which x, y or z has the value given. along keeps only straight edges in that direction, d only circles of that diameter, side "outer" only the outline of a face, "inner" only the openings in it and "corner" only inside corners, where a fillet lies. They work on what is there at that point, so chamfer an outline before you drill the holes.
 """
 EXAMPLE = {"steps": [
     {"what": "Plate, front view and thickness", "op": "add", "shape": "extrude", "axis": "z", "from": "0", "to": "12",
@@ -415,7 +415,7 @@ def _edges(body, step, num, what):
         if not at and not d:
             raise ValueError(f"{what}: edges {n} need at least one of x, y, z or d")
         outer = {hash(e) for f in explore(body, TopAbs_FACE) for e in explore(BRepTools.OuterWire_s(TopoDS.Face_s(f)), TopAbs_EDGE)
-                 if _in_plane(f, at)} if side else set()
+                 if _in_plane(f, at)} if side in ("outer", "inner") else set()
         got = 0
         for e in explore(body, TopAbs_EDGE):
             c = BRepAdaptor_Curve(TopoDS.Edge_s(e))
@@ -427,12 +427,30 @@ def _edges(body, step, num, what):
                 continue
             if along >= 0 and not (c.GetType() == GeomAbs_Line and np.ptp(np.delete(q, along, 1), 0).max() < 1e-6):
                 continue
-            if side and (hash(e) in outer) != (side == "outer"):
+            if side == "corner" and not _hollow(body, c) or side in ("outer", "inner") and (hash(e) in outer) != (side == "outer"):
                 continue
             out[hash(e)], got = TopoDS.Edge_s(e), got + 1
         if not got:
             raise ValueError(f"{what}: there is no edge at that place (edges {n})")
     return list(out.values())
+
+
+def _hollow(body, curve):
+    """Is there more material than air around the middle of this edge? Then it is an inside corner."""
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.gp import gp_Pnt, gp_Vec
+    from OCP.TopAbs import TopAbs_IN
+    p, t = gp_Pnt(), gp_Vec()
+    curve.D1((curve.FirstParameter() + curve.LastParameter()) / 2, p, t)
+    t = np.array((t.X(), t.Y(), t.Z())) / (t.Magnitude() or 1)
+    u = np.cross(t, np.eye(3)[int(np.argmin(np.abs(t)))])
+    u /= np.linalg.norm(u)
+    v, inside, look = np.cross(t, u), 0, BRepClass3d_SolidClassifier(body)
+    for k in range(24):
+        a = math.radians(15 * k + 7)
+        look.Perform(gp_Pnt(*(np.array((p.X(), p.Y(), p.Z())) + 0.02 * (math.cos(a) * u + math.sin(a) * v))), 1e-6)
+        inside += look.State() == TopAbs_IN
+    return inside > 13
 
 
 def _in_plane(face, at):

@@ -26,7 +26,7 @@ STEP = obj(what=TEXT, op=one("add", "cut", "keep", "round", "bevel"), shape=one(
            profile=arr(obj(kind=one("polygon", "circle", "hull"), points=arr(obj(a=TEXT, b=TEXT, r=TEXT)), d=TEXT)), at=arr(obj(a=TEXT, b=TEXT)),
            d=TEXT, pitch=TEXT, cbore_d=TEXT, cbore_depth=TEXT, csk_d=TEXT, csk_angle=TEXT, tip=TEXT,
            copies=arr(obj(kind=one("circle", "line", "mirror"), axis=AXIS, a=TEXT, b=TEXT, count=TEXT, step=TEXT)), turn=obj(axis=AXIS, angle=TEXT, a=TEXT, b=TEXT),
-           size=TEXT, angle=TEXT, edges=arr(obj(x=TEXT, y=TEXT, z=TEXT, d=TEXT, along=AXIS, side=one("", "outer", "inner"))))
+           size=TEXT, angle=TEXT, edges=arr(obj(x=TEXT, y=TEXT, z=TEXT, d=TEXT, along=AXIS, side=one("", "outer", "inner", "corner"))))
 RECIPE = obj(steps=arr(STEP), missing=arr(TEXT), agrees=dict(type="boolean"))
 SYSTEM = rebuild.GUIDE + """
 You answer with all steps, with "missing", and with "agrees". Leave agrees false until you have seen pictures of your own solid and found every edge and every hole of the sheet in them, on the right side.
