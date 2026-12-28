@@ -1,7 +1,7 @@
 // Mechdraw front end. Plain modules, no build step. The server owns all choices (GET /api/meta).
 import { createReview } from './review.js';
 import { createRebuild } from './rebuild.js';
-import { createService } from './service.js';
+import { LOCAL, count, createService, json } from './service.js';
 import { createEditor } from './edit.js';
 const $ = s => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -43,8 +43,31 @@ function show(name) {
     if (i === step) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
   });
   bar(name);
+  if (name === 'upload') mine();
+}
+/** What was drawn on this computer before. Other computers get no list. */
+async function mine(all = false) {
+  let list = [];
+  try { list = await api('jobs', { headers: LOCAL }); } catch { /* not for this computer */ }
+  const day = t => { const d = new Date(t * 1000), now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) }); };
+  const says = j => BUSY[j.state] ? BUSY[j.state] : j.sheets ? count(j.sheets, 'sheet') : j.state === 'failed' ? 'Could not be drawn' : 'Not drawn yet';
+  const gone = guard(async j => {
+    if (!confirm(`Delete "${j.name}" with all its drawings? This cannot be undone.`)) return;
+    await api('jobs/' + j.id, { method: 'DELETE' });
+    if (S.job?.id === j.id) { S.job = null; history.replaceState(null, '', ' '); }
+    await mine(all);
+  });
+  $('#mine').hidden = !list.length;
+  $('#mine-hint').textContent = S.meta?.keep_hours ? `Deleted ${count(Math.round(S.meta.keep_hours / 24), 'day')} after the last change` : '';
+  $('#mine-all').hidden = all || list.length <= 8;
+  $('#mine-list').replaceChildren(...list.slice(0, all ? undefined : 8).map(j => el('li', {},
+    el('button', { class: 'open', type: 'button', onclick: guard(() => begin({ id: j.id })) },
+      j.picture ? el('img', { src: `api/jobs/${j.id}/files/${j.picture.split('/').map(encodeURIComponent).join('/')}?v=${Math.round(j.changed)}`, alt: '', loading: 'lazy' }) : el('span', { class: 'blank', 'aria-hidden': 'true' }),
+      el('b', {}, j.name), el('span', {}, `${says(j)}, ${day(j.changed)}`)),
+    el('button', { class: 'x', type: 'button', title: 'Delete', 'aria-label': `Delete ${j.name}`, onclick: () => gone(j) }, '×'))));
 }
 function bar(name = [...document.querySelectorAll('.screen')].find(s => !s.hidden)?.id) {
+  if (S.meta?.app && S.told !== Edit.unsaved) { S.told = Edit.unsaved; api('window', { ...json({ state: { unsaved: S.told } }, LOCAL), method: 'PUT' }).catch(() => {}); }
   $('#bar-actions').replaceChildren(...{
     setup: () => [el('button', { class: 'btn quiet', onclick: home }, 'New file'), S.job.result && el('button', { class: 'btn quiet', onclick: () => openSheets() }, 'Back to drawings')].filter(Boolean),
     sheets: () => {
@@ -327,7 +350,6 @@ function checks() {
   const r = S.job.result, s = sheet(), sum = r.summary;
   const item = f => el('li', { class: f.level }, el('b', {}, f.rule.replaceAll('-', ' ')), f.message);
   const mine = findings(s), all = findings(null);
-  const count = (n, t) => `${n} ${t}${n === 1 ? '' : 's'}`;
   $('#checks').replaceChildren(...[
     el('div', { class: 'verdict ' + (sum.errors ? 'bad' : 'ok') }, el('b', {}, sum.errors ? count(sum.errors, 'error') : 'No errors'), el('span', {}, `${count(sum.sheets, 'sheet')} checked, ${count(sum.warnings, 'warning')}`)),
     el('h3', {}, `${s.number} ${s.kind === 'part' ? s.title : label(s)}`),
@@ -362,7 +384,14 @@ function zoom(f, cx, cy) {
 }
 
 // -------------------------------------------------------------------- wire
+/** In the window of the application there is no browser that puts a download somewhere, so the window asks where it shall go. */
+const saveAs = guard(async a => {
+  const r = await api(a.getAttribute('href').split('?')[0].replace(/^api\//, ''), { method: 'POST', headers: LOCAL });
+  if (r.saved) toast(`Saved: ${r.saved}`);
+});
 function wire() {
+  $('#mine-all').addEventListener('click', () => mine(true));
+  addEventListener('click', e => { const a = e.target.closest?.('a[href*="download=true"]'); if (a && S.meta?.app) { e.preventDefault(); saveAs(a); } });
   const drop = $('#drop');
   $('#file').addEventListener('change', e => e.target.files[0] && upload(e.target.files[0]));
   for (const t of ['dragenter', 'dragover']) addEventListener(t, e => { e.preventDefault(); if (!$('#upload').hidden) drop.classList.add('over'); });

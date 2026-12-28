@@ -1,0 +1,5 @@
+# What the application needs. requirements.lock holds the exact versions, made with:
+#   uv pip compile packaging/requirements.txt --universal --python-version 3.13 --generate-hashes -o packaging/requirements.lock
+-r ../requirements.txt
+# The window: WebKit on a Mac, WebView2 on Windows
+pywebview>=6.2,<7

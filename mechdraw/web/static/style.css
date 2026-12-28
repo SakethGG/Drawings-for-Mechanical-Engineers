@@ -22,7 +22,7 @@ h1, h2, h3, p, ul, dl, ol { margin: 0; padding: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
-main { flex: 1; min-height: 0; position: relative; }
+main { flex: 1; min-height: 0; position: relative; overflow: clip; }      /* a screen slides in from below: no scrollbar for that moment */
 .screen { height: 100%; animation: in .35s ease both; }
 @keyframes in { from { opacity: 0; transform: translateY(6px); } }
 
@@ -50,7 +50,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .hint, small { color: var(--muted); font-size: 13px; }
 
 /* upload */
-#upload { display: grid; grid-template-columns: minmax(300px, 460px) minmax(0, 900px); gap: clamp(28px, 5vw, 84px); align-items: center; justify-content: center; padding: 28px clamp(20px, 5vw, 80px); overflow: auto; }
+#upload { display: grid; grid-template-columns: minmax(300px, 460px) minmax(0, 900px); gap: clamp(28px, 5vw, 84px); align-items: center; align-content: safe center; justify-content: center; padding: 28px clamp(20px, 5vw, 80px); overflow: auto; }
 .pitch h1 { font-size: clamp(36px, 4.4vw, 60px); line-height: 1.04; font-weight: 400; letter-spacing: -.005em; }
 .pitch p { margin-top: 20px; color: var(--text2); font-size: 17px; max-width: 46ch; }
 .pitch .examples, .pitch .how { font-size: 15px; color: var(--muted); }
@@ -73,6 +73,22 @@ main { flex: 1; min-height: 0; position: relative; }
 .stack .p, .stack .b { transition: transform .5s cubic-bezier(.3, 1.2, .4, 1), opacity .3s; }
 .stack .p1 { animation: float 5s ease-in-out infinite; } .stack .p2 { animation: float 5s .25s ease-in-out infinite; } .stack .p3 { animation: float 5s .5s ease-in-out infinite; }
 @keyframes float { 50% { transform: translateY(-5px); } }
+#mine { grid-column: 1 / -1; padding-top: 18px; border-top: 1px solid var(--line); }
+@media (min-width: 1081px) {                             /* so that the list can be seen without scrolling */
+  #upload:has(#mine:not([hidden])) { grid-template-columns: minmax(300px, 560px) minmax(0, 580px); row-gap: 30px; }
+  #upload:has(#mine:not([hidden])) h1 { font-size: clamp(32px, 3vw, 44px); }
+  #upload:has(#mine:not([hidden])) .pitch p { margin-top: 12px; font-size: 15px; max-width: 58ch; }
+}
+.mine-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 12px; } .mine-head h2 { font-size: 20px; font-weight: 400; }
+#mine-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+#mine-list li { position: relative; }
+#mine-list .open { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; width: 100%; padding: 8px 8px 10px; text-align: left; font: inherit; font-size: 13px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); cursor: pointer; }
+#mine-list .open:hover { border-color: var(--ink); box-shadow: var(--float); }
+#mine-list img, #mine-list .blank { display: block; width: 100%; aspect-ratio: 420 / 297; object-fit: contain; background: #fff; border: 1px solid var(--soft); margin-bottom: 7px; }
+#mine-list b { color: var(--text); font-size: 14px; font-weight: 600; } #mine-list .open > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mine-list .x { position: absolute; top: 14px; right: 14px; width: 28px; height: 28px; padding: 0; font-size: 18px; line-height: 1; color: var(--text2); background: var(--panel); border: 1px solid var(--line); cursor: pointer; opacity: 0; }
+#mine-list li:hover .x, #mine-list .x:focus-visible { opacity: 1; } #mine-list .x:hover { color: var(--bad); border-color: var(--bad-line); }
+@media (hover: none) { #mine-list .x { opacity: 1; } }
 .paper.over .p, .paper.busy .p { animation: none; }
 .paper.over .p1, .paper.busy .p1 { transform: translateY(118px); } .paper.over .p2, .paper.busy .p2 { transform: translateY(72px); } .paper.over .p3, .paper.busy .p3 { transform: translateY(36px); }
 .paper.over .b, .paper.busy .b { opacity: 0; }

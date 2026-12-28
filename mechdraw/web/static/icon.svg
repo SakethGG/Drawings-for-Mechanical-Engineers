@@ -1,1 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#0b1a2a"/><circle cx="16" cy="16" r="9.5" fill="none" stroke="#7fd8ff" stroke-width="2"/><circle cx="16" cy="16" r="4" fill="none" stroke="#ff8a3d" stroke-width="2"/><path d="M16 2v28M2 16h28" stroke="#7fd8ff" stroke-width="1" stroke-dasharray="5 1.5 1.5 1.5"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d3e1ec"/></linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c86d1"/><stop offset="1" stop-color="#0b4a85"/></linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc08f"/><stop offset="1" stop-color="#ff9a55"/></linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe0c6"/><stop offset="1" stop-color="#ffc79c"/></linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8d40"/><stop offset="1" stop-color="#e9701e"/></linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8701f"/><stop offset="1" stop-color="#bf4f0a"/></linearGradient>
+    <linearGradient id="hole" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a2405"/><stop offset="1" stop-color="#a34610"/></linearGradient>
+    <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+    <clipPath id="left"><path d="M0 0H512V1024H0z"/></clipPath>
+    <clipPath id="right"><path d="M512 0H1024V1024H512z"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <path fill="url(#paper)" d="M100 100H512V924H100z"/>
+    <path fill="url(#blue)" d="M512 100H924V924H512z"/>
+    <rect x="102" y="102" width="820" height="820" rx="184" fill="none" stroke="#0b2b45" stroke-opacity=".16" stroke-width="4"/>
+  </g>
+  <g clip-path="url(#left)">
+    <path fill="url(#edge)" d="M512 221.7Q424.5 221.7 337 243.8Q249.5 287.1 162 418.8Q249.5 462.1 337 593.8Q424.5 571.7 512 571.7z"/>
+    <path fill="url(#side)" d="M162 418.8Q249.5 462.1 337 593.8L337 809.5L162 634.5z"/>
+    <path fill="url(#front)" d="M337 593.8Q424.5 571.7 512 571.7L512 809.5H337z"/>
+    <path fill="url(#top)" d="M512 223.3A288 166.2 0 0 0 512 555.8z"/>
+    <path fill="url(#hole)" d="M512 302A151.6 87.5 0 0 0 512 477z"/>
+  </g>
+  <g clip-path="url(#right)" fill="none" stroke="#fff" stroke-width="40" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M512 221.7Q599.5 221.7 687 243.8M687 243.8Q774.5 287.1 862 418.8M512 571.7Q599.5 571.7 687 593.8Q774.5 462.1 862 418.8L862 634.5L687 809.5H482M687 593.8L687 809.5"/>
+    <path d="M512 302A151.6 87.5 0 0 1 512 477"/>
+    <path stroke-width="22" d="M512 223.3A288 166.2 0 0 1 512 555.8"/>
+  </g>
+</svg>
