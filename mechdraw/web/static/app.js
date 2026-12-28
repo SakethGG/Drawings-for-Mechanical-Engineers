@@ -1,6 +1,7 @@
 // Mechdraw front end. Plain modules, no build step. The server owns all choices (GET /api/meta).
 import { createReview } from './review.js';
 import { createRebuild } from './rebuild.js';
+import { createChat } from './chat.js';
 import { LOCAL, count, createService, json } from './service.js';
 import { createEditor } from './edit.js';
 const $ = s => document.querySelector(s);
@@ -300,13 +301,18 @@ const badge = (id, what) => n => { const b = $(id); b.hidden = !n; b.textContent
 const Service = createService({ S, el, api, toast, guard, follow, redraw: () => { Review.draw(); Rebuild.draw(); } });
 const Review = createReview({ S, el, api, guard, follow, go: i => go(i), setBadge: badge('#badge', 'open'), service: Service });
 const Rebuild = createRebuild({ S, el, api, guard, follow, go: i => go(i), setBadge: badge('#badge-rebuild', 'not the same'), service: Service, openReview: () => tab('review') });
-const TABS = ['checks', 'rebuild', 'review'];
+const Chat = createChat({ S, el, api, guard, follow, service: Service, setBadge: badge('#badge-claude', 'waiting for your decision'), news: guard(async () => {
+  const id = S.job.id, j = await api('jobs/' + id);                       // it may have filed suggestions
+  if (S.job?.id === id && S.job.state === 'done' && j.state === 'done') { S.job.review = j.review; Review.news(); }
+}) });
+const TABS = ['checks', 'rebuild', 'review', 'claude'];
 function tab(name) {
   S.tab = name;
   for (const t of TABS) { $('#' + t).hidden = t !== name; $('#tab-' + t).setAttribute('aria-selected', String(t === name)); }
   $('#sheets').classList.toggle('wide', name !== 'checks');
   Review.draw();
   Rebuild.draw();
+  Chat.draw();
   fit();
 }
 const V = { s: 1, x: 0, y: 0, w: 1, h: 1 };
@@ -437,7 +443,7 @@ function wire() {
   // An AI tool in a terminal works next to this page, so look for news while one of its panels is open.
   setInterval(async () => {
     const box = $('#' + S.tab), at = document.activeElement;
-    if (S.tab === 'checks' || Edit.on || document.hidden || $('#sheets').hidden || S.job?.state !== 'done' || box.contains(at) && /INPUT|TEXTAREA|SELECT/.test(at.tagName) && at.type !== 'radio') return;
+    if (['checks', 'claude'].includes(S.tab) || Edit.on || document.hidden || $('#sheets').hidden || S.job?.state !== 'done' || box.contains(at) && /INPUT|TEXTAREA|SELECT/.test(at.tagName) && at.type !== 'radio') return;
     const id = S.job.id, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     try {
       const j = await api('jobs/' + id);
