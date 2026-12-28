@@ -1,4 +1,4 @@
-"""Command line: inspect, draw, check, look, brief, suggest, approve, review, serve."""
+"""Command line: inspect, draw, check, look, rebuild, try, brief, suggest, approve, review, serve."""
 from __future__ import annotations
 
 import argparse
@@ -75,6 +75,53 @@ def _approve(a):
     return 0
 
 
+def _rebuild(a):
+    """Exit code 0: every sheet that was asked for gave the same part again."""
+    from . import rebuild
+    from .jobs import end_children_with_me
+    end_children_with_me()
+    say = lambda f, m: print(f"{f * 100:5.0f}%  {m}", file=sys.stderr, flush=True)
+    rows = [s for s in rebuild.manifest(a.out)["sheets"] if s.get("part") and (not a.part or s["part"] in a.part)]
+    if a.hand_out:
+        for d in rebuild.hand_out(a.out, a.hand_out, a.part):
+            print(d / "TASK.md")
+        print(f"\nGive each of these tasks to a reader who does not know the part. Then: python -m mechdraw rebuild {a.step} -o {a.out} --hand-in {a.hand_out}")
+        return 0
+    problems = {}
+    if a.hand_in:
+        rebuild.hand_in(a.step, a.out, a.hand_in, a.by, a.part, say)
+    elif not a.show:
+        from .ai.providers import AIError, connect
+        from .ai.rebuilder import Rebuild
+        try:
+            ai = connect(a.provider, a.model, base_url=a.base_url)
+            if not ai.model:
+                print("Choose one with --model:\n  " + "\n  ".join(ai.models()))
+                return 2
+            _, problems = Rebuild(ai, a.step, a.out, a.part, say).run()
+        except AIError as e:
+            raise ValueError(str(e)) from None
+        print(f"{ai.calls} requests, {ai.input_tokens} tokens in, {ai.output_tokens} tokens out.")
+    say(1, "Done")
+    have = {p: r for p, r in rebuild.load(a.out).items() if any(s["part"] == p for s in rows)}
+    print(rebuild.table(have, rows))
+    for n, e in problems.items():
+        print(f"error: No answer about {n}: {e}", file=sys.stderr)
+    return 0 if len(have) == len(rows) and all(r["state"] == "passed" and r["valid"] for r in have.values()) else 1
+
+
+def _try(a):
+    from . import rebuild
+    from .jobs import end_children_with_me
+    end_children_with_me()
+    r = rebuild.try_folder(a.folder)
+    if not r["ok"]:
+        print("Your steps cannot be built:\n" + r["why"])
+        return 1
+    print(f"Built: {' x '.join(map(str, r['size']))} {r['units']}, volume {r['volume']:,} {r['units']}³. Compare the picture with the sheet, view by view:\n{a.folder.rstrip('/')}/mine.png")
+    return 0
+
+
 def _review(a):
     from pathlib import Path
     from . import approval
@@ -131,6 +178,20 @@ def main(argv=None):
     p.add_argument("sheet", help="page number, drawing number or part id")
     p.add_argument("--zone", default="", help="zoom to a zone of the border grid: C4 or B2-D5")
     p.add_argument("--to", default="", help="PNG file to write (default: OUT/look/)")
+    p = sub.add_parser("rebuild", help="prove the detail sheets: a reader who sees only a sheet builds the part again, and the result is compared with the model (see docs/REBUILD.md)")
+    p.add_argument("step")
+    p.add_argument("-o", "--out", required=True, help="folder with the drawings")
+    p.add_argument("--part", action="append", default=[], metavar="PART_ID", help="only this part. Can be repeated")
+    p.add_argument("--provider", default="claude", help="who reads: claude, openai, gemini, ollama or other, with the key in the environment as for review")
+    p.add_argument("--model", default="", help="name of the model. It has to be able to read pictures")
+    p.add_argument("--base-url", default="", help="address of the service, for ollama and other")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--hand-out", metavar="DIR", help="ask no model, but write one folder for each part with all that a reader may see: for an agent in a terminal, or a person")
+    g.add_argument("--hand-in", metavar="DIR", help="compare the recipe.json files in these folders with the model")
+    g.add_argument("--show", action="store_true", help="only show the results that are there")
+    p.add_argument("--by", default="", help="who read the sheets, for --hand-in")
+    p = sub.add_parser("try", help="for the reader: build the recipe.json in a folder and draw it as mine.png. Says nothing about the real part")
+    p.add_argument("folder")
     p = sub.add_parser("brief", help="print what an AI model needs to know to choose views and tolerances: JSON about a finished set, or about one part")
     p.add_argument("out")
     p.add_argument("part", nargs="?", default="", help="part id, drawing number or page")
@@ -171,6 +232,9 @@ def main(argv=None):
         from pathlib import Path
         man = json.loads((Path(a.out) / "manifest.json").read_text(encoding="utf-8"))
         print((Path(a.out) / "qa_report.md").read_text(encoding="utf-8"))
+        if (Path(a.out) / "rebuild.json").is_file():
+            from . import rebuild
+            print("## Rebuilt from the sheets\n\n" + rebuild.table(rebuild.load(a.out)) + "\n")
         return 1 if man["summary"]["errors"] else 0
     if a.cmd == "look":
         from .review import look
@@ -180,10 +244,11 @@ def main(argv=None):
         except (ValueError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
-    if a.cmd in ("brief", "suggest", "approve", "review"):
+    own = {"brief": _brief, "suggest": _suggest, "approve": _approve, "review": _review, "rebuild": _rebuild, "try": _try}
+    if a.cmd in own:
         try:
-            return {"brief": _brief, "suggest": _suggest, "approve": _approve, "review": _review}[a.cmd](a)
-        except (ValueError, OSError) as e:
+            return own[a.cmd](a)
+        except (ValueError, OSError, RuntimeError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
     from .jobs import end_children_with_me
