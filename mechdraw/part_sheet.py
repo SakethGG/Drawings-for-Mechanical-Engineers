@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from itertools import groupby
+from itertools import combinations, groupby
 from types import SimpleNamespace
 
 import numpy as np
@@ -14,13 +14,25 @@ from .features import AX, _vertices, bolt_circle, flank_angle, group_holes, othe
 from .frame import measure_notes, new_sheet, notes_block, revision_block, table, text_height, title_block
 from .layout import GAP, arrange, centre, commit, free_spot, translate
 from .orient import frame_map, orient
-from .projection import DIRS, FRAMES, clip_circle, hlr_task, project, section
+from .projection import DIRS as ALONG, FRAMES as AXES, clip_circle, hlr_task, project, section, sections
 from .jobs import run_many
-from .standards import ANSI_SERIES, ISO_SERIES, SHEETS, THREAD_GAP, mass_text, parse_scale, scale_text, usable_scales
+from .standards import ANSI_SERIES, ISO_SERIES, LINE_GAP, SHEETS, THREAD_GAP, mass_text, parse_scale, scale_text, usable_scales
 from .tolerances import Tolerances, feature_list
 from .view import View, fmt
 
-base = lambda v: v.split("#")[0]              # "right#0" is a cut across a shaft, seen like the right view
+base = lambda v: v.split("#")[0]              # "right#0" is a cut that stands free on the sheet, seen like the right view
+
+
+class Seen(dict):
+    """Directions by the name of the view. A free cut looks the same way as the view it is named after."""
+
+    def __missing__(self, v):
+        if "#" not in v:
+            raise KeyError(v)
+        return self[base(v)]
+
+
+DIRS, FRAMES = Seen(ALONG), Seen(AXES)
 AXN = {"x": 0, "y": 1, "z": 2}
 CENTRES = ("hole", "slot", "boss", "pattern centre")
 ASKED = 80                                       # weight of a dimension that the options ask for: more than any feature, less than the overall size
@@ -405,6 +417,13 @@ class PartPlan:
 
 
 # ----------------------------------------------------------- dimension plan
+def _grouped(items, key):
+    out = defaultdict(list)
+    for q in items:
+        out[key(q)].append(q)
+    return out.items()
+
+
 def major(h):
     """Major diameter of a threaded hole, from its designation."""
     return float(h.thread.split(" ")[0][1:])
@@ -423,8 +442,9 @@ class Dims:
         self.views, self.cuts = views, cuts              # cuts: "right#0" style names, for callouts only
         self.required, self.notes = {}, []
         self.unplaced, self.buried, self.missed = [], [], []         # notes without room, features that no view shows, unmet wishes
+        self.hidden = []                                 # locations that no view shows: [(axis, value, sources)]
         self.model_defined, self.tables, self.rows, self.details, self._edges = [], [], {}, [], {}
-        self._fixed = {}
+        self._fixed, self._homes = {}, {}
         self._round, self._shown = plan.seen             # what each view shows does not depend on the scale
         self.round_datums = dict(plan.datum_round) if plan.opts.datums else {}         # letters that still need a place
         self.leaders = defaultdict(int)
@@ -457,6 +477,42 @@ class Dims:
         # A section only shows features on or behind its plane, so prefer an uncut view.
         c.sort(key=lambda v: (v in self.p.sections and v != "front", DIRS[v][1] != entry if entry else 0))
         return next((v for v in c if not sees or sees(v)), None)
+
+    def unseen(self):
+        """Profiles that no view shows from the front: [(axis, low, high, points on the edge, length or radius)]. Sloping faces, and arcs that are more
+        than a fillet, because they run around a hole or are large. Coordinates from two side views would not tell their shape."""
+        F, out, least = self.F, [], self.least()
+        if self.p.turned:
+            return out
+        for (ax, r), rs in _grouped(F.rounds, lambda r: (r.ax, r3(r.r))):
+            if r > 0.1 * max(F.size) or any(math.dist(m, x.c) < 0.02 for x in rs for m in self._located(ax)[1]):
+                out.append([(ax, x.lo, x.hi, [tuple(self.at(ax, q, x.at)) for q in (x.a_mid, x.a_alt)], x.r) for x in rs])
+        for ax, f in F.angled:
+            if not any(id(f) in t.planes for t in self.p.tilts):
+                p, q = tilt.line_ends(ax, f)
+                out.append([(ax, f.box[ax], f.box[ax + 3], [tuple(a + (b - a) * k for a, b in zip(p, q)) for k in (.5, .2, .8)], math.dist(p, q))])
+        shown = lambda P: any(DIRS[v][0] == P[0] and self.profile(v, P) for v in self.views)
+        out = [[P for P in g if min(P[2] - P[1], P[4]) > least] for g in out]
+        return [g[0] for g in out if g and not any(shown(P) for P in g)]
+
+    def least(self):
+        """The smallest size that can be read on a sheet which suits this part. A view for less, such as engraved letters, would show nothing."""
+        return LINE_GAP * max(self.F.size) / 150
+
+    def lost(self):
+        """The locations that no view shows and that are worth a view."""
+        least, out, dark = self.least(), [], {(ax, val) for ax, val, _ in self.hidden}
+        for ax, val, src in self.hidden:
+            b = src[0].box
+            sides = [b[k + 3] - b[k] for k in others(ax) if b[k + 3] - b[k] > 1e-3]
+            known = [q for k, q in self.pos if k == ax and (k, q) not in dark] + [q for k, q, _ in out if k == ax] + [self.p.origin[ax]]
+            if min(abs(val - q) for q in known) > least and min(sides, default=least * 2) > least:
+                out.append((ax, val, src))
+        return out
+
+    def profile(self, v, P):
+        """Does view v show this profile?"""
+        return any(self.on_edge(v, self.pt(v, q)) for q in P[3])
 
     def rim(self, v, C, radii):
         """Largest of these radii that view v really shows as a circle, or part of one, around C. 0: hidden."""
@@ -641,12 +697,12 @@ class Dims:
         return 0
 
     # -- collect
-    def loc(self, ax, v, pref, box, what, weight, group=None):
+    def loc(self, ax, v, pref, box, what, weight, group=None, given=False):
         v = r3(v)
         if abs(v - self.p.origin[ax]) < 5e-3:
             return
         k = next((k for k in self.pos if k[0] == ax and abs(k[1] - v) < 6e-3), (ax, v))
-        self.pos[k].append(SimpleNamespace(pref=pref, box=box, what=what, w=weight, group=group))
+        self.pos[k].append(SimpleNamespace(pref=pref, box=box, what=what, w=weight, group=group, given=given))
 
     def build(self):
         self.pos = defaultdict(list)
@@ -695,7 +751,7 @@ class Dims:
                     bx[k] = bx[k + 3] = f.box[k + 3 * end]
                     oe = f.box[o + 3 * ((1 - end) if flip else end)]
                     bx[o] = bx[o + 3] = oe
-                    self.loc(k, bx[k], ax, tuple(bx), "edge", 14 + 20 * min(1.0, 6 * f.area / max(sect)))
+                    self.loc(k, bx[k], ax, tuple(bx), "edge", 14 + 20 * min(1.0, 6 * f.area / max(sect)), given=self._into_fillet(ax, f, k, bx))
         self._holes()
         self._slots()
         self._bosses()
@@ -739,6 +795,13 @@ class Dims:
         touch = [next((c for c, r in circles if abs(math.dist(p, c) - r) < 0.02 and abs(off(c, p) - r) < 0.02), None) for p in P]
         ear = any(c and any(math.dist(m, c) > 1 and off(m, c) < 0.02 for m in mids) for c in touch)
         return [bool(t) or ear for t in touch]
+
+    def _into_fillet(self, ax, f, k, at):
+        """Does a sloping face end here in a fillet that leads into a face across `k`? Then the slope, the radius and that face say where."""
+        a, b = others(ax)
+        across = lambda c: abs(f.n[a] * (c[0] - at[a]) + f.n[b] * (c[1] - at[b]))
+        return any(r.ax == ax and abs(math.dist(r.c, (at[a], at[b])) - r.r) < 0.02 and abs(across(r.c) - r.r) < 0.02 and
+                   any(abs(abs(r.c[k == b] - q.off) - r.r) < 0.02 for q in self.F.planes(k)) for r in self.F.rounds)
 
     def _tilt(self, T):
         """The parent view of an auxiliary view: angle, thickness, place and axes of the inclined portion, which is seen edge-on here."""
@@ -1586,7 +1649,7 @@ class Dims:
             cand = []
             for v in self.views:
                 ip = self.in_plane(v, ax)
-                if ip:
+                if ip and not ("#" in v and any(s.w >= 100 for s in src)):               # overall sizes belong to the whole part
                     # Holes, slots and patterns are located by centres, which carry no edge of their own.
                     see = 2 if any(s.w >= 100 or s.what in CENTRES and fits(s, v) for s in src) else \
                         max(self.seen(v, ip[0], val * ip[1], s.box) for s in src)
@@ -1597,6 +1660,7 @@ class Dims:
                     cand.append((sc - 0.3 * (v in self.p.sections and v != "front") - 0.03 * used[(v, ax)], v, ip))
             if not cand:
                 self.model_defined.append((AX[ax], val, f"hidden {src[0].what}"))
+                self.hidden.append((ax, val, src))
                 if max(s.w for s in src) == ASKED:
                     self.missed.append(f"plan.dims: no view shows an edge or a centre at {AX[ax]} = {val:g}")
                 continue
@@ -1606,7 +1670,7 @@ class Dims:
             box = [s.box for s in ([s for s in pref if fits(s, v)] or src)]
             what = "tangent" if any(s.what == "tangent" for s in src) else src[0].what
             plan[(v, ax)].append(SimpleNamespace(v=val, sg=sg, box=box, w=max(s.w for s in src) + 2 * len(src), what=what,
-                                                 groups={s.group for s in src} - {None}))
+                                                 groups={s.group for s in src} - {None}, given=all(s.given for s in src)))
             # A hole is located where it is seen as a circle, even when a hole in another face lines up with it.
             homes = defaultdict(list)
             for s in pref:
@@ -1616,7 +1680,7 @@ class Dims:
                         homes[w].append(s)
             for w, own in homes.items():
                 plan[(w, ax)].append(SimpleNamespace(v=val, sg=self.in_plane(w, ax)[1], box=[s.box for s in own], w=max(s.w for s in own), what=own[0].what,
-                                                     groups={s.group for s in own} - {None}))
+                                                     groups={s.group for s in own} - {None}, given=False))
         self.overall = {}
         for (v, ax), items in plan.items():
             self._emit_axis(v, ax, items)
@@ -1673,16 +1737,37 @@ class Dims:
         e = [(min if low else max)(self.pt(v, b[:3])[o], self.pt(v, b[3:])[o]) for b in boxes]
         return min(e) if low else max(e)
 
+    def home(self, v):
+        """Where the sizes of this view start. A free cut may leave the datums out: its sizes then start at the largest hole in it that
+        another view locates, because nobody can measure from a line in the air."""
+        if v not in self._homes:
+            o, axes = self.p.origin, others(DIRS[v][0])
+            if "#" in v:
+                body, plain = self.views[v].proj.bounds(), [w for w in self.views if "#" not in w and DIRS[w][0] == DIRS[v][0]]
+                on = lambda i, sg, q: body[i] - 0.02 <= q * sg <= body[i + 2] + 0.02
+                fixed = lambda h: any(self.hole_rim(w, g) for g in self.F.holes if g.ax == h.ax and math.dist(g.c, h.c) < 0.02 for w in plain)
+                hs = [h for h in self.F.holes if h.ax == DIRS[v][0] and self.hole_rim(v, h) and fixed(h)]
+                if hs and not all(on(*self.in_plane(v, k), o[k]) for k in axes):
+                    h = max(hs, key=lambda h: h.d)
+                    c = h.c
+                    self.views[v].center_mark(self.pt(v, self.at(h.ax, c, h.hi)), h.d / 2)
+                    o = [c[axes.index(k)] if k in axes else o[k] for k in range(3)]
+            self._homes[v] = o
+        return self._homes[v]
+
     def _emit_axis(self, v, ax, items):
-        view, o, F = self.views[v], self.p.origin[ax], self.F
+        view, o, F = self.views[v], self.home(v)[ax], self.F
+        if o != self.p.origin[ax]:                       # the place of the hole itself is given in the other view
+            items = [i for i in items if abs(i.v - o) > 5e-3]
         # Offsets too small to read at this scale, or almost on top of a more important one, stay with the model.
         items.sort(key=lambda i: -i.w)
         keep = []
         for i in items:
             near = min([abs(i.v - o)] + [abs(i.v - k.v) for k in keep]) * view.s
             twin = any((i.v - o) * (k.v - o) < 0 and 6e-3 < abs(i.v + k.v - 2 * o) < 0.25 for k in keep)     # almost a mirror image
-            if not self.p.turned and (i.w < 60 and near < 0.9 or i.w < 30 and twin):
-                self.model_defined.append((AX[ax], i.v, i.what))
+            if not self.p.turned and (i.w < 60 and near < LINE_GAP or i.w < 30 and twin):
+                if not i.given:
+                    self.model_defined.append((AX[ax], i.v, i.what))
             else:
                 keep.append(i)
         items = keep
@@ -1785,7 +1870,7 @@ class Dims:
                     view.dim(sd, o * sg, i.v * sg, ostart(sd), self._start(v, i.box, hor, sd), abs(i.v - o), axis=AX[ax],
                              origin=-1, ref=i.what == "tangent")
         lo, hi = F.box[ax], F.box[ax + 3]
-        if lo < o - 1e-3 and hi > o + 1e-3 and not (self.p.turned and ax) and not any(i.what == "tangent" for i in items) and \
+        if "#" not in v and lo < o - 1e-3 and hi > o + 1e-3 and not (self.p.turned and ax) and not any(i.what == "tangent" for i in items) and \
                 (ax not in self.overall or self.overall[ax][1] and len(items) > self.overall[ax][2]):
             # Keep it clear of ordinate labels: their column would sit on its extension lines.
             sd = d1 if view.ords[d0] and not view.ords[d1] else d0
@@ -1811,11 +1896,11 @@ class TiltDims(Dims):
     def approved(self):
         return ()                                        # its axes are not those of the part, so no feature here has a name
 
-    def loc(self, ax, v, pref, box, what, weight, group=None):
+    def loc(self, ax, v, pref, box, what, weight, group=None, given=False):
         T = self.p
         if ax == 2 or ax == T.pi and what in ("face", "extent") and any(abs(v - q) < 0.02 for q in T.known):
             return
-        super().loc(ax, v, pref, box, what, weight, group)
+        super().loc(ax, v, pref, box, what, weight, group, given)
 
     def given(self, ax):
         T = self.p
@@ -1826,6 +1911,8 @@ class PartSheet:
     def __init__(self, part, opts, threads=None, up="z", fits=None, near=None):
         self.part, self.opts, self.scales = part, opts, usable_scales(opts.standard)
         self.plan = p = PartPlan(part, opts, threads, up, fits, near)
+        self.dashed = True                               # may views show hidden lines?
+        self.first = None                                # the views as planned at first, when others were added to show what they hide
         sh = p.shape
         plain = [v for v in p.views if v not in p.sections]
         jobs = [hlr_task(t.shape, FRAMES["front"], False) for t in p.tilts] + [hlr_task(sh, FRAMES[v]) for v in plain] + ([hlr_task(sh, FRAMES[p.picture], False)] if opts.isometric else [])
@@ -1848,6 +1935,7 @@ class PartSheet:
             self._reveal()
             if not p.turned and not p.tilts:
                 self._spare()
+        self._complete()
         self.iso = res[-1] if opts.isometric else None
         self.pic = iso_picture(sh, part.color, FRAMES[p.picture]) if opts.isometric and opts.shaded_iso else None
 
@@ -1886,9 +1974,126 @@ class PartSheet:
                 del self.proj[w]
         p.seen = {}, {}
 
+    def _state(self, new=None):
+        """What this sheet shows: (views, sections, projections). With `new`, take over that choice."""
+        p = self.plan
+        if new:
+            (p.views, p.sections, self.proj), p.seen = (list(new[0]), dict(new[1]), dict(new[2])), ({}, {})
+        return list(p.views), dict(p.sections), dict(self.proj)
+
+    def _trial(self):
+        """The dimensions with the views of now, on no sheet in particular. A shape that only hidden lines show counts as not shown."""
+        self.dashed = False
+        try:
+            return self.make_views(1.0, 2.5, 1.0, 1000)[1]
+        finally:
+            self.dashed = True
+
+    def _complete(self):
+        """Shapes that no planned view shows would be left to the CAD model. They get the fewest further views that show them: views
+        from the other sides, or one cut that stands free on the sheet, through walls and pockets that nothing shows from the outside.
+        Views that the person has chosen stay as they are, only the cut may be added. `build` goes back to the first plan when the sheet
+        gets no better."""
+        p, o = self.plan, self.opts
+        first, was = self._state(), self._trial()
+        lost, shapes = was.lost(), was.unseen()
+        if not lost and not shapes:
+            return
+        spare = [v for v in DIRS if v not in p.views and not p.over.get("views")]
+        proj = dict(zip(spare, run_many([hlr_task(p.shape, FRAMES[v]) for v in spare], 60))) if spare else {}
+        cuts = self._cuts(lost, shapes) if o.sections and "section" not in p.over else {}
+        proj |= {v: q for v, (q, _) in cuts.items()}
+        look = Dims(p, {v: SimpleNamespace(proj=q, show_hidden=False) for v, q in proj.items()}, {})
+        shows = {v: {("at", n) for n, q in enumerate(lost) if self._shows(look, v, *q)} |
+                    {("shape", n) for n, q in enumerate(shapes) if DIRS[v][0] == q[0] and look.profile(v, q)} for v in proj}
+        # A cut needs a view that sees its plane edge-on, for the cutting line. One cut at most: two more would be hard to follow.
+        fits = lambda c: sum("#" in v for v in c) < 2 and all(any(DIRS[w][0] != DIRS[v][0] for w in [*p.views, *c] if "#" not in w) for v in c if "#" in v)
+        sets = {c: len(set().union(*(shows[v] for v in c))) for n in range(5) for c in combinations(proj, n) if fits(c)}
+        most = max(sets.values())
+        size = min(len(c) for c, n in sets.items() if n == most)
+        tried = []
+        for c in sorted((c for c, n in sets.items() if n == most and len(c) == size), key=lambda c: -sum(len(shows[v]) for v in c))[:8] if size else ():
+            self._state(first)                           # equally many views: the ones that leave least to the model, rather a view than a cut
+            self._add({v: proj[v] for v in c}, {v: cuts[v][1] for v in c if v in cuts})
+            tried.append(((*self._rank(self._trial()), any("#" in v for v in c)), c, self._state()))
+        self._state(first)
+        if not tried or min(tried, key=lambda q: q[0])[0][:2] >= self._rank(was):
+            return
+        _, more, (views, at, shown) = min(tried, key=lambda q: q[0])
+        name = lambda v: f"{base(v)}#{len(p.removed)}" if "#" in v else v          # the name of a cut does not tell how many were tried
+        self._state((views, {name(v): q for v, q in at.items()}, {name(v): q for v, q in shown.items()}))
+        for v in map(name, more):
+            self._merge(v)
+        self.first = first, self._rank(was)
+
+    def _merge(self, v):
+        """Fewer views when that loses nothing. A planned view goes when the added view `v` from the other side says all that it said,
+        and it becomes the section itself when `v` is a cut that looks the same way."""
+        p = self.plan
+        asked = {q["view"] for q in (p.over.get("details") or []) + self._flags()} | {"front", *(p.over.get("views") or [])}
+        views, at, shown = full = self._state()
+        w = next((w for w in views if w != v and w not in at and w not in asked and (w == base(v) if "#" in v else DIRS[w][0] == DIRS[v][0])), None)
+        if not w:
+            return
+        now = self._trial()
+        if "#" in v:
+            self._state((views, {w if q == v else q: k for q, k in at.items()}, {q: k for q, k in shown.items() if q != v} | {w: shown[v]}))
+        else:
+            self._state(([q for q in views if q != w], at, {q: k for q, k in shown.items() if q != w}))
+        less = self._trial()
+        if set(now.required) - set(less.required) or self._rank(less) > self._rank(now):
+            self._state(full)
+
+    @staticmethod
+    def _rank(d):
+        """What a set of views leaves out: shapes that no view shows, then sizes and notes without a place."""
+        return len(d.hidden) + len(d.unseen()), len(d.model_defined) + len(d.buried) + len(d.unplaced)
+
+    @staticmethod
+    def _shows(d, v, ax, val, src):
+        """Does view v show an edge or a centre at this location?"""
+        ip = d.in_plane(v, ax)
+        return bool(ip) and any(s.what in CENTRES and s.pref in (v, DIRS[v][0]) or d.seen(v, ip[0], val * ip[1], s.box) == 2 for s in src)
+
+    def _add(self, proj, cuts):
+        views, at, now = self._state()
+        views = sorted([*views, *(v for v in proj if "#" not in v)], key=("front", "top", "bottom", "right", "left", "back").index)
+        self._state((views, at | cuts, now | proj))
+
+    def _cuts(self, lost, shapes):
+        """Cuts worth trying: {name: (projection, (axis, position))}. Across each axis the planes that meet most of the hidden shapes."""
+        p, meets, best = self.plan, defaultdict(list), []
+        for ax, lo, hi, *_ in shapes:
+            meets[ax].append((lo, hi, 3))                # a profile is shown square on by this cut only
+        for ax, _, src in lost:
+            for k in others(ax):
+                meets[k].append((src[0].box[k], src[0].box[k + 3], 1))
+        for k, spans in meets.items():
+            ends = sorted({r3(q) for lo, hi, _ in spans for q in (lo, hi)})
+            planes = {}                                  # the shapes that a plane meets: the middle of the widest gap where it does
+            for a, b in zip(ends, ends[1:]):
+                met = frozenset(n for n, (lo, hi, _) in enumerate(spans) if lo < (a + b) / 2 < hi)
+                if met and b - a > max(0.02, planes.get(met, (0, 0))[0]):
+                    planes[met] = b - a, r3((a + b) / 2)
+            best += [(sum(spans[n][2] for n in met), k, at) for met, (_, at) in planes.items() if not any(met < q for q in planes)
+                     and not any(ax == k and abs(at - q) < 0.02 for ax, q in p.sections.values())]
+        best = sorted(best, key=lambda q: (-q[0], q[1:]))[:6]
+        views = {0: "right", 1: "top", 2: "front"}
+        cut = lambda some: sections(self.part.id, p.shape, [(k, at, FRAMES[views[k]]) for _, k, at in some])
+        try:
+            shown = cut(best)
+        except RuntimeError:                             # one of these planes cannot be cut: find out which, and do without it
+            shown = []
+            for q in best:
+                try:
+                    shown += cut([q])
+                except RuntimeError:
+                    shown.append(None)
+        return {f"{views[k]}#{len(p.removed) + n}": (q, (k, at)) for n, (q, (_, k, at)) in enumerate(zip(shown, best)) if q}
+
     def _hidden(self, v):
         m = self.opts.hidden_lines
-        if v in self.plan.sections or m == "none":
+        if v in self.plan.sections or m == "none" or not self.dashed:
             return False
         return m == "show" or (not self.plan.sections and len(self.proj[v].hidden) <= 60)
 
@@ -1898,8 +2103,9 @@ class PartSheet:
         # A section that is the only view shows the axis of a turned part: no other view could carry its cutting line, and none is needed.
         beside = lambda v, ax: any(w != v and abs(FRAMES[w][0][ax]) < .5 for w in p.views)
         names = {v: next(letters) for v, (ax, _) in p.sections.items() if beside(v, ax)}
-        views = {v: View(v, self.proj[v], scale, o, h, f"SECTION {names[v]}-{names[v]}" if v in names else "REAR VIEW" if v == "back" else "",
-                         hidden=self._hidden(v), smooth=o.tangent_edges) for v in p.views}
+        label = lambda v: f"SECTION {names[v]}-{names[v]}" if v in names else "REAR VIEW" if v == "back" else ""
+        views = {v: View(v, self.proj[v], scale, o, h, label(v), hidden=self._hidden(v), smooth=o.tangent_edges) for v in p.views}
+        free = {v: View(f"section {names[v]}", self.proj[v], scale, o, h, label(v), smooth=o.tangent_edges) for v in p.sections if "#" in v}
         for v, (ax, at) in p.sections.items():
             for w in sorted(p.views, key=lambda w: w in p.sections) if v in names else ():         # an uncut view if there is one
                 if w == v:
@@ -1910,12 +2116,14 @@ class PartSheet:
                     hor = abs(r[ax]) > .5
                     k = r[ax] if hor else u[ax]
                     views[w].cut_line(hor, at * k, names[v], int(sight * k))
+                    if v in free:
+                        free[v].near = (w, (at * k, 0) if hor else (0, at * k), False)
                     break
         cuts, cut_letter = {}, {}
         for r in p.removed:
             L = cut_letter[r["view"]] = next(letters)
             cuts[r["view"]] = View(f"section {L}", r["proj"], scale, o, h, f"SECTION {L}-{L}")
-        d = Dims(p, views, cuts, density, max_rows)
+        d = Dims(p, {**views, **free}, cuts, density, max_rows)
         slopes = []
         for t in p.tilts:
             L, v = next(letters), d.parent(t)
@@ -1941,7 +2149,7 @@ class PartSheet:
         for q in (p.over.get("details") or []):          # details asked for by an agent
             d.details.append(dict(view=q["view"], c=tuple(q["at"]), r=float(q["radius"]), scale=q.get("scale"), calls=[]))
         for q in d.details[:4]:
-            src = cuts.get(q["view"]) or views.get(q["view"])
+            src = cuts.get(q["view"]) or d.views.get(q["view"])
             if src is None:
                 continue
             want = parse_scale(q["scale"]) if q.get("scale") else None
@@ -1961,11 +2169,11 @@ class PartSheet:
             V.finish()
             extra.append(V)
         for i, q in enumerate(self._flags(), 1):
-            V = cuts.get(q["view"]) or views.get(q["view"])
+            V = cuts.get(q["view"]) or d.views.get(q["view"])
             if V is None:
-                raise ValueError(f"plan.notes: this sheet has no view {q['view']!r}. It has {', '.join([*views, *cuts])}")
+                raise ValueError(f"plan.notes: this sheet has no view {q['view']!r}. It has {', '.join([*d.views, *cuts])}")
             V.callout([(tuple(q["at"]), 0)], [str(i)], kind="flag")
-        extra = [V.finish() for _, V, *_ in slopes] + [c.finish() for c in cuts.values()] + extra
+        extra = [V.finish() for _, V, *_ in slopes] + [c.finish() for c in [*free.values(), *cuts.values()]] + extra
         for _, V, *_ in slopes:
             for q in V.dims_out:
                 q["axis"] = V.name[-1] + q["axis"] if q["axis"] in AXN else q["axis"]
@@ -2121,6 +2329,7 @@ class PartSheet:
             sh.issues.append("isometric view omitted: no room")
         sh.issues += d.missed
         sh.meta.update(kind="part", part=part.id, plan=self.plan.describe(), unplaced=d.unplaced, buried=d.buried,
+                       unseen=[dict(axis=AX[ax], at=r3((lo + hi) / 2)) for ax, lo, hi, *_ in d.unseen()],
                        required=[(a, v, w) for (a, v), w in d.required.items()], limited=self._limited(d),
                        no_size=[dict(what=w, axis=a, at=r3(v)) if a in AXN else dict(what=w, size=f"{a} {v:g}") if v is not None else
                                 dict(what=w, text=a) if w == "note" else dict(what=w) for a, v, w in d.model_defined],
@@ -2238,6 +2447,26 @@ class PartSheet:
 
     # -------------------------------------------------------- fit the sheet
     def build(self, sheet_no=1, sheets=1):
+        """The sheet with all the views. Added views stay only when they make it better: no new errors, and fewer shapes without a size."""
+        from .qa import check_sheet
+        if not self.first:
+            return self._fit(sheet_no, sheets)
+        rank = lambda sh: (sum(f["level"] == "error" for f in check_sheet(sh, self.opts)), len(sh.meta["no_size"]))
+        (plan, (_, lost)), more, best = self.first, self._state(), None
+        try:
+            best = self._fit(sheet_no, sheets)
+            if rank(best) < (1, 0) and len(best.meta["no_size"]) <= lost:
+                return best
+        except RuntimeError:                             # no sheet has room for them
+            pass
+        self._state(plan)
+        sh = self._fit(sheet_no, sheets)
+        if best and rank(best) < rank(sh):
+            self._state(more)
+            return best
+        return sh
+
+    def _fit(self, sheet_no, sheets):
         """Draw, check, and redraw until a sheet passes.
 
         Large scales come first. When even the smallest legible scale is too crowded, secondary locations are

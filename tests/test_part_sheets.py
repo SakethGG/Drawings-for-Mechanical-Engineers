@@ -210,6 +210,64 @@ def test_a_hole_that_no_view_shows_is_reported():
     assert any("section would show it: Ø5 THRU ⌴ Ø9 ↧6" in f["message"] for f in check_sheet(sheet, opts))
 
 
+AS_IT_STANDS = {"front": "+z", "up": "+y"}
+
+
+def complete(sheet, opts):
+    """Nothing is left to the CAD model, and the checker agrees."""
+    return not (sheet.meta["no_size"] or sheet.meta["unseen"] or sheet.meta["buried"] or errors(sheet, opts)
+                or any("LIMITED" in w for w in S.words(sheet, "note")))
+
+
+def test_a_shape_between_two_plates_gets_a_cut():
+    """From the front only its hidden lines could be seen, from above only its width. Neither shows what it looks like."""
+    sheet, plan, opts = S.draw(S.wedge_between())
+    assert plan.views == ["front", "top"] and plan.sections == {"front#0": (2, 15.0)}
+    assert places(sheet, "section D") == {("x", 30), ("x", 40), ("x", 60), ("x", 75), ("y", 38)}
+    assert S.words(sheet, "section") == ["D", "D"] and "SECTION D-D" in S.words(sheet, "label") and complete(sheet, opts)
+
+
+def test_a_cut_without_the_datums_is_measured_from_a_hole():
+    """The datum edges are not in this cut. Nobody could measure from there, but the Ø8 hole is in it and has its place in the front view."""
+    sheet, plan, opts = S.draw(S.tab_behind(), parts={"P001": {"plan": AS_IT_STANDS}})
+    assert plan.sections["front#0"] == (2, 15.0) and {("x", 25), ("y", 42)} <= places(sheet, "front")
+    assert places(sheet, "section E") == {("x", 5), ("x", 7), ("x", 11), ("x", 13), ("y", 14), ("y", 28)} and complete(sheet, opts)
+
+
+def test_a_view_is_added_for_what_only_one_side_shows():
+    sheet, plan, opts = S.draw(S.side_notch())
+    assert plan.views == ["front", "top", "right", "back"] and list(plan.sections) == ["top"]        # a plain view, no second cut
+    assert ("z", 5) in places(sheet, "right") and complete(sheet, opts)
+    assert S.draw(S.plate())[1].views == ["front", "top", "back"]                                    # without the notch nobody needs it
+
+
+def test_an_added_view_takes_the_place_of_a_planned_one():
+    """The rounded edge asks for the view from the right. The one from the left shows it as well, and the pocket too. Its depth needs a
+    cut, which goes into the view from the top instead of standing next to it."""
+    sheet, plan, opts = S.draw(S.side_pocket(), parts={"P001": {"plan": AS_IT_STANDS}})
+    assert plan.views == ["front", "top", "left"] and plan.sections == {"top": (1, 22.0)} and complete(sheet, opts)
+    assert {("R", 8), ("y", 15), ("y", 14), ("z", 12), ("z", 10)} <= places(sheet, "left") and ("x", 8) in places(sheet, "top")
+
+
+def test_views_that_a_person_has_chosen_stay():
+    """Only the cut may come on top, and `section: false` rules that out too. The checker then says what is missing."""
+    views = {"views": ["front", "top"]}
+    assert S.draw(S.side_notch(), parts={"P001": {"plan": views | {"section": False}}})[1].views == ["front", "top"]
+    assert S.draw(S.wedge_between(), parts={"P001": {"plan": views}})[1].sections == {"front#0": (2, 15.0)}
+    sheet, plan, opts = S.draw(S.wedge_between(), parts={"P001": {"plan": views | {"section": False}}})
+    assert plan.views == ["front", "top"] and not plan.sections
+    assert any(f["rule"] == "needs-view" and "a section across z at 15 would" in f["message"] for f in check_sheet(sheet, opts))
+
+
+def test_added_views_must_make_the_sheet_better(monkeypatch):
+    """When the sheet with more views has errors, the first plan is drawn."""
+    from mechdraw import qa
+    real = qa.check_sheet
+    monkeypatch.setattr(qa, "check_sheet", lambda sh, o: real(sh, o) + [dict(level="error", rule="x", message="x")] * any(v["name"] == "section D" for v in sh.views))
+    sheet, plan, _ = S.draw(S.wedge_between())
+    assert plan.sections == {} and [v["name"] for v in sheet.views] == ["front", "top", "iso"]
+
+
 def test_a_bore_with_a_ledge_at_its_end_is_not_a_through_hole():
     """The opening in the floor is square, so the round part of the hole stops at the floor."""
     body = S.cut(S.box(60, 60, 20), S.cyl(30, 12, (30, 30, 8)), S.box(10, 10, 8, (25, 25, 0)))

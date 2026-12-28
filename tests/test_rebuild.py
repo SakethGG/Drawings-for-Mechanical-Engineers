@@ -1,5 +1,6 @@
 """The rebuild check: a part is built again from what is printed on its sheet, and compared with the model."""
 import copy
+import dataclasses
 import json
 import math
 import re
@@ -8,6 +9,7 @@ import subprocess
 import sys
 
 import pytest
+import solids
 from conftest import ROOT
 from fake_ai import KEY, Fake
 from readings import MM, READINGS, poly, step
@@ -76,6 +78,21 @@ def test_the_sheets_say_enough(parts, title):
     r = judge(parts, title, READINGS[title])
     assert r.get("same"), r.get("refused") or r["differences"]
     assert r["rebuilt"] == pytest.approx(r["volume"], rel=2e-3 if parts[title][2]["units"] == "in" else 1e-6)
+
+
+def test_a_sheet_with_an_added_cut_says_enough():
+    """What stands between the two plates is only in section E-E, measured from the hole that can be seen there."""
+    body = solids.tab_behind()
+    sheet, plan, opts = solids.draw(body, parts={"P001": {"plan": {"front": "+z", "up": "+y"}}})
+    wedge = poly(("25-11", "42-28"), ("25+13", "42-28"), ("25+5", "42-14"), ("25-7", "42-14"))
+    steps = [step("Plate", "add", "extrude", "z", "0", "-8", profile=poly(("0", "0"), ("120", "0"), ("120", "60"), ("0", "60"))),
+             step("Tab", "add", "extrude", "z", "-26", "-32", profile=poly(("8", "10"), ("8+34", "10"), ("8+34", "10+40"), ("8", "10+40"))),
+             step("Wedge, section E-E", "add", "extrude", "z", "-8", "-26", profile=wedge),
+             step("Hole in the plate", "cut", "hole", "z", "0", "-8", at=[dict(a="25", b="42")], d="8"),
+             step("Hole in the tab", "cut", "hole", "z", "-26", "-32", at=[dict(a="25", b="42")], d="8"),
+             step("Large hole", "cut", "hole", "z", "0", "-8", at=[dict(a="90", b="30")], d="20")]
+    r = rebuild.judged(body, dict(steps=steps), [w[0] for w in rebuild.words(sheet)], dataclasses.asdict(opts), plan.origin)
+    assert r.get("same"), r.get("refused") or r["differences"]
 
 
 def test_a_fillet_goes_into_inside_corners_only():

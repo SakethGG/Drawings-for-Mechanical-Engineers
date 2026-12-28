@@ -93,6 +93,8 @@ class Round:
     at: float                  # position along the axis (middle)
     a_mid: tuple = (0, 0)      # a point on the arc, in-plane coordinates
     a_alt: tuple = (0, 0)      # another one, for an arc that is interrupted in the middle
+    lo: float = 0.0            # its ends along the axis
+    hi: float = 0.0
 
 
 @dataclass
@@ -669,7 +671,7 @@ def analyse(shape, box=None, areas=None) -> Features:
             mu, mv = ((f.box[k] + f.box[k + 3]) / 2 for k in (a, c))
             d = math.hypot(mu - m.loc[a], mv - m.loc[c]) or 1
             pts.append((m.loc[a] + (mu - m.loc[a]) / d * m.r, m.loc[c] + (mv - m.loc[c]) / d * m.r))
-        F.rounds.append(Round(m.ax, (m.loc[a], m.loc[c]), m.r, not m.concave, (m.lo + m.hi) / 2, *pts))
+        F.rounds.append(Round(m.ax, (m.loc[a], m.loc[c]), m.r, not m.concave, (m.lo + m.hi) / 2, *pts, m.lo, m.hi))
     F.taken = {id(f) for c in F.cyclic for f in c.faces}
     spot = lambda f: (f.ax, f.concave, r3(f.lo), r3(f.hi), *(round(f.loc[k], 2) for k in others(f.ax)))
     turn = defaultdict(float)                            # how far round each cone goes, split halves together

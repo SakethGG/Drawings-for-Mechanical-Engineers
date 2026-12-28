@@ -221,3 +221,25 @@ def inclined_bracket():
 def keyed_shaft():
     """The shaft with a keyway 8 x 30 x 4 in its shoulder."""
     return cut(shaft(), slot(30, 8, 4, (45, 0, 15)))
+
+
+def wedge_between():
+    """Two plates 90 x 50 x 6, 18 apart, with a wedge between them. The plates hide its shape from the front and from behind."""
+    s = fuse(box(90, 50, 6), box(90, 50, 6, (0, 0, 24)), prism([(30, 0), (75, 0), (60, 38), (40, 38)], 24, 3))
+    return cut(s, cyl(10, 60, (15, 35, -10)))
+
+
+def tab_behind():
+    """A plate with a small one behind it, held by a wedge. A Ø8 hole goes through both."""
+    s = fuse(box(120, 60, 8, (0, 0, 24)), box(34, 40, 6, (8, 10, 0)), prism([(14, 14), (38, 14), (30, 28), (18, 28)], 22, 3))
+    return cut(s, cyl(8, 60, (25, 42, -10)), cyl(20, 60, (90, 30, -10)))
+
+
+def side_notch():
+    """The plate with a notch 5 x 16 x 5 at the back of one end."""
+    return cut(plate(), box(6, 16, 6, (-1, 34, -1)))
+
+
+def side_pocket():
+    """A block with a rounded edge and a pocket 8 deep in its left end."""
+    return cut(rounded(box(80, 50, 40), 8, lambda p: p[1] > 49 and p[2] > 39), box(9, 14, 10, (-1, 15, 12)))
