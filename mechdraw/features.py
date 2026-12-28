@@ -95,6 +95,7 @@ class Round:
     a_alt: tuple = (0, 0)      # another one, for an arc that is interrupted in the middle
     lo: float = 0.0            # its ends along the axis
     hi: float = 0.0
+    faces: list = field(default_factory=list)
 
 
 @dataclass
@@ -587,6 +588,26 @@ def flank_angle(F, C):
     return None
 
 
+def fillet_runs(F, fillets):
+    """How often fillets of one radius occur: faces that go on into each other are one run, also through the small blend at a corner."""
+    ids = {id(f) for f in fillets}
+    r = max((f.r2 if f.kind == "torus" else f.r for f in fillets), default=0)
+    fs = fillets + [f for f in F.faces if f.kind in ("other", "sphere") and f.area < 10 * r * r and id(f) not in ids]
+    at, top = defaultdict(list), list(range(len(fs)))
+
+    def root(k):
+        while top[k] != k:
+            k = top[k]
+        return k
+    for k, f in enumerate(fs):
+        for e in {hash(e) for e in explore(f.topo, TopAbs_EDGE)}:
+            at[e].append(k)
+    for ks in at.values():
+        for k in ks[1:]:
+            top[root(k)] = root(ks[0])
+    return len({root(k) for k in range(len(fillets))})
+
+
 def _chains(chamfers):
     """Chamfer faces that belong together, because the cutter goes along them without a stop.
     Takes [(face, size)], gives [(number of the chain, does it close a ring around an outline)]."""
@@ -671,7 +692,7 @@ def analyse(shape, box=None, areas=None) -> Features:
             mu, mv = ((f.box[k] + f.box[k + 3]) / 2 for k in (a, c))
             d = math.hypot(mu - m.loc[a], mv - m.loc[c]) or 1
             pts.append((m.loc[a] + (mu - m.loc[a]) / d * m.r, m.loc[c] + (mv - m.loc[c]) / d * m.r))
-        F.rounds.append(Round(m.ax, (m.loc[a], m.loc[c]), m.r, not m.concave, (m.lo + m.hi) / 2, *pts, m.lo, m.hi))
+        F.rounds.append(Round(m.ax, (m.loc[a], m.loc[c]), m.r, not m.concave, (m.lo + m.hi) / 2, *pts, m.lo, m.hi, run))
     F.taken = {id(f) for c in F.cyclic for f in c.faces}
     spot = lambda f: (f.ax, f.concave, r3(f.lo), r3(f.hi), *(round(f.loc[k], 2) for k in others(f.ax)))
     turn = defaultdict(float)                            # how far round each cone goes, split halves together

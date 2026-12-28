@@ -87,6 +87,8 @@ and the tests all call it.
   best and never to a view that does not show it. Holes, slots and bosses are the exception: each one is located in the view
   where it looks round, even if the same coordinate already stands in another view. The same goes for a wall that the chosen view
   hides (`Dims.edge_part` says how much of it can be seen there).
+- **Radii.** `Dims._rounds` marks the important ones. What is left goes to `Dims._unmarked`, which leaves one value for fillets and one
+  for rounds in the note and marks the others. `features.fillet_runs` counts the places.
 - **Labels are placed by cost.** Leaders, tags, datums and balloons try many positions, and the cheapest one without a
   collision wins. When nothing works, the item goes into `view.dropped`, and the checker reports it.
 - **The kernel can crash.** OCC can hang or end the process on bad geometry. `jobs.run_many` runs each call in a child process

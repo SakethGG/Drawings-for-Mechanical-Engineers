@@ -159,6 +159,15 @@ def test_a_number_that_steps_over_a_line_stays_tied_to_its_arrow():
     assert gap < 1.5 and not any(lo < six.y + six.h and hi > six.y for lo, hi in lines)
 
 
+def test_a_note_with_several_sizes_is_unclear(sheet, good):
+    """Which of the two radii belongs to which corner?"""
+    def unclear(*notes):
+        sheet.meta["notes"] = list(notes)
+        return sum(f["rule"] == "unclear-size" for f in check_sheet(sheet, good[1]))
+    assert unclear("UNMARKED FILLETS: R3", "UNMARKED ROUNDS: R1", "DEBURR ALL EDGES, 0.2 TO 0.5") == 0
+    assert unclear("UNMARKED FILLETS: R3, R5", "UNMARKED CHAMFERS: 1 X 45° TO 3 X 45°, PER CAD MODEL") == 2
+
+
 def test_a_leader_keeps_off_the_arrows_of_a_cutting_plane():
     round_part = Projection(visible=[Curve("arc", c=(0, 0), r=20)])
     view = View("left", round_part, 1.0, Options())

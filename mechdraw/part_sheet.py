@@ -10,7 +10,7 @@ import numpy as np
 
 from . import raster, tilt
 from .canvas import Arc, Line, Text
-from .features import AX, _vertices, bolt_circle, flank_angle, group_holes, others, r3, recesses, turned_axis
+from .features import AX, _vertices, bolt_circle, fillet_runs, flank_angle, group_holes, others, r3, recesses, turned_axis
 from .frame import measure_notes, new_sheet, notes_block, revision_block, table, text_height, title_block
 from .layout import GAP, arrange, centre, commit, free_spot, translate
 from .orient import frame_map, orient
@@ -722,7 +722,7 @@ class Dims:
         F, b, turned, tilts = self.F, self.F.box, self.p.turned, self.p.tilts
         self.model_defined += [("lettering", None, "engraved mark")] * F.tiny
         # A fillet has a radius, whichever way it runs. Everything else at a compound angle is left to the model.
-        self.fillets = [r3(f.r) for f in F.skew if f.kind == "cyl" and f.sweep < 3.2 and f.r < 0.1 * max(F.size) and not any(id(f) in t.cyls for t in tilts)]
+        self.fillets = [f for f in F.skew if f.kind == "cyl" and f.sweep < 3.2 and f.r < 0.1 * max(F.size) and not any(id(f) in t.cyls for t in tilts)]
         self.model_defined += [("angle", None, "compound angle")] * (sum(not any(id(f) in t.cyls for t in tilts) for f in F.skew) - len(self.fillets)) + [("angle", None, "drafted corner")] * len(F.corners)
         if turned:
             self._turned()
@@ -1409,26 +1409,29 @@ class Dims:
     def _rounds(self):
         F, g = self.F, defaultdict(list)
         same = lambda r, m: m.ax == r.ax and abs(m.r - r.r) < 5e-3 and math.dist(r.c, [m.loc[k] for k in others(m.ax)]) < 5e-3
-        for r in F.rounds:
-            if not (self.p.turned and r.ax != 0) and not any(same(r, m) for m in F.bosses):       # a boss already has its Ø
+        for r in F.rounds:                               # a boss already has its Ø, and a sliver is a slip of the modeller
+            if not (self.p.turned and r.ax != 0) and not any(same(r, m) for m in F.bosses) and r.hi - r.lo > 0.02:
                 g[(r.ax, r3(r.r))].append(r)
         cross = self._cutouts() if self.p.turned else []
+        rest = [SimpleNamespace(r=r, convex=convex, faces=faces, arcs=[]) for r, convex, faces in cross]
         off = {ax: {r3(f.off) for f in F.planes(ax)} | {r3(F.box[ax]), r3(F.box[ax + 3])} for ax in range(3)}
         circles = defaultdict(set)
         for m in F.bosses:
             circles[m.ax].add((tuple(r3(m.loc[k]) for k in others(m.ax)), r3(m.r)))
         order = sorted(g.items(), key=lambda kv: -kv[0][1] * (1 + 0.3 * len(kv[1])))
         limit = max(1, round(4 * self.density)) if len(order) > 5 else 5
-        rest, shown = cross, 0
+        shown = 0
         for (ax, r), rs in order:
             a, k = others(ax)
             mid = lambda x, i=0: tuple(self.at(ax, (x.a_mid, x.a_alt)[i], x.at))
             v, seen = self.edge_view(ax, [mid(x, i) for x in rs for i in (0, 1)])
+            left = lambda xs: [SimpleNamespace(r=r, convex=x.convex, faces=x.faces, arcs=[(v, P, x.c) for P in (mid(x), mid(x, 1)) if P in seen][:1]) for x in xs]
             if not seen or shown >= limit or r * self.views[v].s < 0.5:
-                rest.append(r)
+                rest += left(rs)
                 continue
             shown += 1
             uniq = {(r3(x.c[0]), r3(x.c[1])): x for x in rs if mid(x) in seen or mid(x, 1) in seen}
+            rest += left(x for x in rs if not any(math.dist(x.c, c) < 0.02 for c in uniq))          # no view shows these as arcs
             tg = []
             for c, x in uniq.items():
                 C = self.pt(v, self.at(ax, c, x.at))
@@ -1450,13 +1453,45 @@ class Dims:
                     self.views[v].center_mark(self.pt(v, self.at(ax, c, x.at)), 0.0, 2.0)
             if not self.call(v, tg, [(f"{len(uniq)}X " if len(uniq) > 1 else "") + f"R{self.f(r)}"], [("R", r)], 4):
                 self.model_defined.pop()
-                rest.append(r)
-        rest += self._fillets(max(1, limit - shown)) + self.fillets
-        self._sizes_note("UNMARKED FILLETS AND ROUNDS", rest, lambda v: f"R{self.f(v)}")
+                rest += left(uniq.values())
+        rest += [SimpleNamespace(r=r, convex=convex, faces=faces, arcs=[]) for r, convex, faces in
+                 self._fillets(max(1, limit - shown)) + [(r3(f.r), not f.concave, [f]) for f in self.fillets]]
+        self._unmarked(rest)
+
+    def _unmarked(self, rest):
+        """The note can give one radius for the inside corners and one for the outside edges: the one that no leader can show, else the
+        most frequent. Every other radius gets a leader at one of its arcs, with the number of places. What cannot be marked is reported."""
+        general, text = {}, lambda r: f"R{self.f(r)}"
+        for convex, name in ((False, "FILLETS"), (True, "ROUNDS")):
+            sizes = {t: list(qs) for t, qs in _grouped([q for q in rest if q.convex == convex], lambda q: text(q.r))}
+            if not sizes:
+                continue
+            number = {t: fillet_runs(self.F, [f for q in qs for f in q.faces]) for t, qs in sizes.items()}
+            arcs = {t: [a for q in qs for a in q.arcs if q.r * self.views[a[0]].s >= 0.5] for t, qs in sizes.items()}
+            usual = max(sizes, key=lambda t: (not arcs[t], number[t], sizes[t][0].r))
+            lost = []
+            for t, qs in sorted(sizes.items(), key=lambda kv: -kv[1][0].r):
+                if t == usual:
+                    continue
+                v = Counter(a[0] for a in arcs[t]).most_common(1)[0][0] if arcs[t] else None
+                tg = []
+                for w, P, c in arcs[t]:
+                    if w == v:
+                        P, C = self.pt(v, P), self.pt(v, self.at(DIRS[v][0], c, 0))
+                        tg.append((P, 0, tuple((1 if convex else -1) * (p - q) for p, q in zip(P, C))))
+                if v is None or not self.call(v, tg, [f"{number[t]}X {t}" if number[t] > 1 else t], [("R", qs[0].r)], 4):
+                    if v is not None:
+                        self.model_defined.pop()
+                    self.model_defined.append(("R", qs[0].r, "radius"))
+                    lost.append(t)
+            general[name] = usual + (f", IN PLACES {', '.join(lost)} PER CAD MODEL" if lost else "")
+        if len(general) == 2 and len(set(general.values())) == 1:
+            general = {"FILLETS AND ROUNDS": general["ROUNDS"]}
+        self.notes += [f"UNMARKED {name}: {t}" for name, t in general.items()]
 
     def _cutouts(self):
         """Round cut-outs across a turned part, such as notches in its rim: radius, and depth from the face they start at.
-        Returns the radii that are left for the general note."""
+        Returns those that are left for the general note: [(radius, outside edge?, faces)]."""
         F, g, rest = self.F, defaultdict(list), []
         for r in F.rounds:
             if r.ax != 0 and not any(m.ax == r.ax and abs(m.r - r.r) < 5e-3 for m in F.bosses):
@@ -1470,7 +1505,7 @@ class Dims:
                 if seen:
                     found.append((v == "front", len(seen), v, seen))
             if not found or rad * self.views[max(found)[2]].s < 0.5:
-                rest.append(rad)
+                rest.append((rad, convex, [f for r in rs for f in r.faces]))
                 continue
             _, _, v, seen = max(found)
             lo, hi = F.box[0], F.box[3]
@@ -1485,18 +1520,20 @@ class Dims:
                 self.views[v].center_mark(self.pt(v, self.at(r.ax, r.c, r.at)), 0.0, 2.0)
             if not self.call(v, [(self.pt(v, p), 0) for p in seen], [t], [("R", rad)], 7):
                 self.model_defined.pop()
-                rest.append(rad)
+                rest.append((rad, convex, [f for r in rs for f in r.faces]))
         return rest
 
     def _fillets(self, limit):
-        """Fillets round the axis of a turned part show their true radius in the axis view. Returns the radii that get no leader."""
-        g, rest, V = defaultdict(dict), [], self.views["front"]
+        """Fillets round the axis of a turned part show their true radius in the axis view.
+        Returns those that get no leader: [(radius, outside edge?, faces)]."""
+        g, rest, V, own = defaultdict(dict), [], self.views["front"], defaultdict(list)
         for f in self.F.faces:
             if f.kind != "torus":
                 continue
             if not (self.p.turned and f.ax == 0 and math.hypot(f.loc[1], f.loc[2]) < 1e-2):
-                rest.append(r3(f.r2))
+                rest.append((r3(f.r2), not f.concave, [f]))
                 continue
+            own[r3(f.r2)].append(f)
             ends = [(p[0], math.hypot(p[1], p[2])) for p in _vertices(f.topo)] or [(f.loc[0], f.r + f.r2)]
             dx, dr = (sum(e[i] for e in ends) / len(ends) - c for i, c in ((0, f.loc[0]), (1, f.r)))
             d = math.hypot(dx, dr) or 1
@@ -1508,7 +1545,7 @@ class Dims:
             tg = [t for t in tg if self.on_edge("front", t[0])]
             if limit <= 0 or r * V.s < 0.7 or not tg or \
                     not self.call("front", tg, [(f"{len(spots)}X " if len(spots) > 1 else "") + f"R{self.f(r)}"], [("R", r)], 4):
-                rest.append(r)
+                rest += [(r, not f.concave, [f]) for f in own[r]]
                 self.model_defined = [m for m in self.model_defined if m != (f"R{self.f(r)}", None, "note")]
             limit -= 1
         return rest

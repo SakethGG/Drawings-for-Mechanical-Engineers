@@ -238,6 +238,9 @@ def check_sheet(sh, opts):
         add("warning", "needs-view", f"hidden in every view, a section would show it: {u}")
     for u in sh.meta.get("unseen", []):
         add("warning", "needs-view", f"no view shows the true shape of a sloping or round wall: a section across {u['axis']} at {u['at']:g} would")
+    for t in sh.meta.get("notes", []):
+        if re.match(r"UNMARKED [A-Z ]+:.*(,| TO )", t):
+            add("warning", "unclear-size", f"the note gives several sizes and does not say which belongs where: {t}")
     if sh.meta.get("kind") == "part" and opts.datums and not sh.datums:
         add("warning", "datums", "no flat or cylindrical surface was suitable as a datum")
     plan = sh.meta.get("plan") or {}

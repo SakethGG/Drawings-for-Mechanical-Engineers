@@ -249,3 +249,11 @@ def two_windows():
     """A plate with two windows, 24 and 26 wide. Behind it a lug that is 24 wide as well, at the same height as the first window."""
     s = fuse(box(160, 60, 10), box(12, 24, 30, (138, 18, -30)))
     return cut(s, box(34, 24, 10, (20, 18, 0)), box(40, 26, 10, (74, 17, 0)))
+
+
+def many_radii():
+    """Steps with a different radius at every edge: outside R2, R3, R4, R6 and R8, inside R5, R7 and R10."""
+    s = prism([(0, 0), (150, 0), (150, 20), (115, 20), (115, 45), (75, 45), (75, 70), (35, 70), (35, 90), (0, 90)], 40)
+    for r, at in ((2, (150, 20)), (3, (115, 45)), (4, (75, 70)), (6, (35, 90)), (8, (0, 90)), (5, (115, 20)), (7, (75, 45)), (10, (35, 70))):
+        s = rounded(s, r, lambda p: math.dist(p[:2], at) < 1e-6)
+    return s

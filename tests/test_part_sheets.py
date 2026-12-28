@@ -285,6 +285,32 @@ def test_two_sizes_too_close_together_leave_on_opposite_sides():
     assert min(x("24")) < body[0] and min(x("26")) > body[2]
 
 
+def test_every_radius_has_its_place():
+    """Eight radii on one part. The note keeps one for the inside corners and one for the outside edges, all others stand at a leader."""
+    sheet, plan, opts = S.draw(S.many_radii())
+    notes = [n for n in sheet.meta["notes"] if n.startswith("UNMARKED")]
+    leaders = [w for w in S.words(sheet, "dim") if re.fullmatch(r"R\d+", w)]
+    assert notes == ["UNMARKED FILLETS: R5", "UNMARKED ROUNDS: R4"] and complete(sheet, opts)
+    assert sorted(leaders, key=lambda t: int(t[1:])) == ["R2", "R3", "R6", "R7", "R8", "R10"]
+
+
+def test_a_radius_without_a_place_is_reported(monkeypatch):
+    """No room for more leaders: the note says that some radii are left to the model, the checker names them."""
+    from mechdraw.part_sheet import Dims
+    call = Dims.call
+
+    def full(self, v, targets, lines, covers=(), weight=5, datum=None):
+        if lines == ["R3"]:
+            self.model_defined.append((lines[0], None, "note"))
+            return False
+        return call(self, v, targets, lines, covers, weight, datum)
+    monkeypatch.setattr(Dims, "call", full)
+    sheet, plan, opts = S.draw(S.many_radii())
+    assert "UNMARKED ROUNDS: R4, IN PLACES R3 PER CAD MODEL" in sheet.meta["notes"] and sheet.meta["limited"]
+    assert sheet.meta["no_size"] == [{"what": "radius", "size": "R 3"}]
+    assert "unclear-size" in [f["rule"] for f in check_sheet(sheet, opts)]
+
+
 def test_a_bore_with_a_ledge_at_its_end_is_not_a_through_hole():
     """The opening in the floor is square, so the round part of the hole stops at the floor."""
     body = S.cut(S.box(60, 60, 20), S.cyl(30, 12, (30, 30, 8)), S.box(10, 10, 8, (25, 25, 0)))
