@@ -85,7 +85,8 @@ and the tests all call it.
   the sheet, `no_size` in the manifest and the check report. When you add a feature type, keep it that way.
 - **Every location once.** `Dims.loc` collects positions along x, y, z. `_emit` gives each one to the view that shows it
   best and never to a view that does not show it. Holes, slots and bosses are the exception: each one is located in the view
-  where it looks round, even if the same coordinate already stands in another view.
+  where it looks round, even if the same coordinate already stands in another view. The same goes for a wall that the chosen view
+  hides (`Dims.edge_part` says how much of it can be seen there).
 - **Labels are placed by cost.** Leaders, tags, datums and balloons try many positions, and the cheapest one without a
   collision wins. When nothing works, the item goes into `view.dropped`, and the checker reports it.
 - **The kernel can crash.** OCC can hang or end the process on bad geometry. `jobs.run_many` runs each call in a child process

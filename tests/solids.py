@@ -243,3 +243,9 @@ def side_notch():
 def side_pocket():
     """A block with a rounded edge and a pocket 8 deep in its left end."""
     return cut(rounded(box(80, 50, 40), 8, lambda p: p[1] > 49 and p[2] > 39), box(9, 14, 10, (-1, 15, 12)))
+
+
+def two_windows():
+    """A plate with two windows, 24 and 26 wide. Behind it a lug that is 24 wide as well, at the same height as the first window."""
+    s = fuse(box(160, 60, 10), box(12, 24, 30, (138, 18, -30)))
+    return cut(s, box(34, 24, 10, (20, 18, 0)), box(40, 26, 10, (74, 17, 0)))

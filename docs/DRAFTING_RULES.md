@@ -65,6 +65,7 @@ origin of every dimension.
 | Rule | How it is done here | Check |
 | --- | --- | --- |
 | Every feature has a size and a location, each given once [T, E] | Sizes and positions come from recognised features of the solid | dimension-missing, duplicate-dimension |
+| A size holds for what its view shows [E] | A window and a lug can both be 24 wide. When the view with the 24 shows only the lug, the window gets its own 24 in the view where it is seen. A wall that no view shows counts as hidden, even if another one at the same height has a size, unless it goes on in the same plane | needs-view, eye |
 | A hole is located in the view where it looks round [T, E] | Even when a hole in another face lines up with it and has the same coordinate | eye |
 | From the datum, no chains [T, E]. Holes of one pattern belong together [B, L] | Faces and single holes are measured from the datum. In a pattern the first hole is measured from the datum and the next from the first one, because the spacing is what has to fit: `3X 20 (=60)` for equal steps. `dimension_style: baseline` turns this off. Ordinate dimensions take over when a side would get too crowded | crowding |
 | Tangent points and intersections get no size [L] | An outline of arcs and tangent lines is given by the radii and the centres of the arcs. Where a line touches a circle is a result, not a size. The same holds for the sides of an ear that points to the centre. The end of a slope in a fillet is given when there is room for it | eye |

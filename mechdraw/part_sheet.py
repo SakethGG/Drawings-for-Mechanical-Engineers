@@ -696,13 +696,26 @@ class Dims:
                 return lvl
         return 0
 
+    def edge_part(self, v, ax, val, box):
+        """How much of a wall, which view v sees edge-on, lies on visible lines: 0 to 1."""
+        i, sg = self.in_plane(v, ax)
+        see = self.seen(v, i, val * sg, box)
+        lo, hi = sorted((self.pt(v, box[:3])[1 - i], self.pt(v, box[3:])[1 - i]))
+        E, part, end = self._edges[v][0], 0.0, lo
+        if hi - lo < 0.05 or see < 2:
+            return float(see == 2)
+        for a, b in sorted(E[(E[:, 0] == i) & (np.abs(E[:, 1] - val * sg) < 8e-3)][:, 2:4].tolist()):
+            part += max(0.0, min(hi, b) - max(end, a))
+            end = max(end, b)
+        return part / (hi - lo)
+
     # -- collect
-    def loc(self, ax, v, pref, box, what, weight, group=None, given=False):
+    def loc(self, ax, v, pref, box, what, weight, group=None, given=False, faces=0):
         v = r3(v)
         if abs(v - self.p.origin[ax]) < 5e-3:
             return
         k = next((k for k in self.pos if k[0] == ax and abs(k[1] - v) < 6e-3), (ax, v))
-        self.pos[k].append(SimpleNamespace(pref=pref, box=box, what=what, w=weight, group=group, given=given))
+        self.pos[k].append(SimpleNamespace(pref=pref, box=box, what=what, w=weight, group=group, given=given, faces=faces))
 
     def build(self):
         self.pos = defaultdict(list)
@@ -724,7 +737,7 @@ class Dims:
         for f in F.faces:
             if f.kind != "plane" or f.ax < 0 or id(f) in F.taken or (turned and f.ax != 0) or self.F.in_slot(f) or hole_floor(f):
                 continue
-            self.loc(f.ax, f.off, None, f.box, "face", 10 + 45 * min(1.0, 8 * f.area / sect[f.ax]))
+            self.loc(f.ax, f.off, None, f.box, "face", 10 + 45 * min(1.0, 8 * f.area / sect[f.ax]), faces=1 if f.n[f.ax] > 0 else -1)
         for ax in range(3):
             if turned and ax != 0:
                 continue
@@ -1667,12 +1680,29 @@ class Dims:
             _, v, (i, sg) = max(cand)
             used[(v, ax)] += 1
             done[(v, ax)] += src
-            box = [s.box for s in ([s for s in pref if fits(s, v)] or src)]
+            # A wall that this view hides is sized in a view that shows it: the size of what stands in front of it at the same place does
+            # not tell where it is. Is there no such view, then it is as hidden as a wall that shares its place with nothing, unless it
+            # goes on from one that is seen: the same plane, facing the same way.
+            homes, away = defaultdict(list), []
+            walls = [(s, self.edge_part(v, ax, val, s.box)) for s in src if s.what == "face"]
+            k = 3 - ax - DIRS[v][0]
+            reach = lambda s: s.box[k + 3] - s.box[k]
+            for s, here in walls:
+                if here >= 0.1 or min((s.box[k + 3] - s.box[k] for k in others(ax)), default=0) <= self.least():
+                    continue
+                part, w = max(((self.edge_part(w, ax, val, s.box), w) for w in self.views if w != v and self.in_plane(w, ax)), default=(0, None))
+                if part > 0.5:
+                    homes[w].append(s)
+                    away.append(s)
+                elif part < 0.1 and not any(t.faces == s.faces and q * reach(t) > self.least() for t, q in walls):
+                    away.append(s)
+                    self.model_defined.append((AX[ax], val, f"hidden {s.what}"))
+                    self.hidden.append((ax, val, [s]))
+            box = [s.box for s in ([s for s in pref if fits(s, v)] or [s for s in src if not any(s is q for q in away)] or src)]
             what = "tangent" if any(s.what == "tangent" for s in src) else src[0].what
             plan[(v, ax)].append(SimpleNamespace(v=val, sg=sg, box=box, w=max(s.w for s in src) + 2 * len(src), what=what,
                                                  groups={s.group for s in src} - {None}, given=all(s.given for s in src)))
             # A hole is located where it is seen as a circle, even when a hole in another face lines up with it.
-            homes = defaultdict(list)
             for s in pref:
                 if s.what in CENTRES and not fits(s, v):
                     w = s.pref if s.pref in self.views else next((w for w in self.views if DIRS[w][0] == s.pref), None)
@@ -1896,11 +1926,11 @@ class TiltDims(Dims):
     def approved(self):
         return ()                                        # its axes are not those of the part, so no feature here has a name
 
-    def loc(self, ax, v, pref, box, what, weight, group=None, given=False):
+    def loc(self, ax, v, pref, box, what, weight, group=None, given=False, faces=0):
         T = self.p
         if ax == 2 or ax == T.pi and what in ("face", "extent") and any(abs(v - q) < 0.02 for q in T.known):
             return
-        super().loc(ax, v, pref, box, what, weight, group, given)
+        super().loc(ax, v, pref, box, what, weight, group, given, faces)
 
     def given(self, ax):
         T = self.p

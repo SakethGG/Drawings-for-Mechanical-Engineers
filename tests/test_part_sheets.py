@@ -268,6 +268,14 @@ def test_added_views_must_make_the_sheet_better(monkeypatch):
     assert plan.sections == {} and [v["name"] for v in sheet.views] == ["front", "top", "iso"]
 
 
+def test_a_wall_hidden_behind_one_at_the_same_height_gets_its_own_size():
+    """The lug behind the plate is as wide as the first window, 24. In the front view the 24 says nothing about the lug, which cannot be
+    seen there, and no other planned view shows its width."""
+    sheet, plan, opts = S.draw(S.two_windows(), parts={"P001": {"plan": AS_IT_STANDS}})
+    assert plan.views == ["front", "top", "back"] and complete(sheet, opts)
+    assert ("y", 24) in places(sheet, "front") and ("y", 24) in places(sheet, "back")
+
+
 def test_a_bore_with_a_ledge_at_its_end_is_not_a_through_hole():
     """The opening in the floor is square, so the round part of the hole stops at the floor."""
     body = S.cut(S.box(60, 60, 20), S.cyl(30, 12, (30, 30, 8)), S.box(10, 10, 8, (25, 25, 0)))
