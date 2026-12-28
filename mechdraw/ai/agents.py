@@ -20,7 +20,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .. import approval
+from .. import approval, rebuild
 from ..limits import GENERAL_NAMES
 from ..review import look
 from ..standards import Options
@@ -59,6 +59,7 @@ Answer "change" with the complete plan. A field that is left empty is planned by
 - datums: A, B, C without a gap, each on a flat face (axis and its position) or on a bore or boss (its diameter). Choose the surfaces that locate the part in the assembly.
 - details: enlarged circles for small features. right and up are coordinates in that view, radius in mm of the part.
 - add_dims: positions that need a dimension, see without_size. skip_dims: positions that need none.
+Sometimes the data says what came out when somebody built the part from this sheet alone. What was missing or went wrong there is often a size that is absent or hard to find: see whether the sheet gives it, and change the plan if it does not. The reader can also have been wrong. Positions in that report count from `origin` in the plan.
 The program draws your plan and shows you the result. A plan that leads to more errors or fewer sizes is undone."""
 
 TOLERANCER = """You are a senior mechanical design engineer. You decide which tolerances one machined part needs, so that the assembly works and the part stays cheap.
@@ -251,10 +252,11 @@ class Review:
         """Look, change, look again. Returns (plan, reason) or None when the sheet is fine as it is."""
         old = (self.opts.get("parts") or {}).get(pid, {}).get("plan") or {}
         best, reason, folder, page = old, "", self.out, self.rows[pid]["page"]
-        tried, log = [old], []
+        tried, log, test = [old], [], rebuild.told(self.out, pid)
+        test = {"somebody built the part from the first version of this sheet alone": test} if test else {}
         for n in range(ROUNDS):
             state, found = _state(folder, page)
-            a = self.ai.ask(PLANNER, self.about(assembly=self.function, role=self.roles.get(pid, ""), sheet=approval.brief(folder, pid), findings=found, already_tried=log),
+            a = self.ai.ask(PLANNER, self.about(assembly=self.function, role=self.roles.get(pid, ""), sheet=approval.brief(folder, pid), findings=found, already_tried=log, **test),
                             [self.picture(folder, page)], PLAN, "plan")
             if a["verdict"] == "good":
                 break
