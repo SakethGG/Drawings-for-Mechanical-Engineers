@@ -1,6 +1,6 @@
 # Mechdraw as a Mac application
 
-`Mechdraw.app` is the same program as the web page, in a window of its own. It needs no browser, no terminal, no Python and no internet. Only the AI review goes online, and only when you start it with a key.
+`Mechdraw.app` is the same program as the web page, in a window of its own. It needs no browser, no terminal, no Python and no internet. Only the AI functions go online, and only when you start them: the AI review and the rebuild test with a key, and the [chat with Claude](CHAT.md).
 
 ## Install
 

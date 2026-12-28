@@ -69,8 +69,10 @@ and the tests all call it.
 | `web/app.py`, `web/worker.py` | FastAPI server and the process that reads an upload |
 | `web/editor.py` | What the editor on the page asks for: a sheet as separate pieces, and the same after a change that is only tried |
 | `web/keys.py` | API keys of the person who runs the server |
+| `web/assistant.py` | The chat: runs the person's own Claude Code, one process for each message, and keeps the conversation |
+| `web/tools.py` | The seven tools that Claude gets there, as a server for the Model Context Protocol. What a proposed change may hold, and what it does in words |
 | `desktop.py` | The application: the same server and page in a window of their own, see [`APP.md`](APP.md) |
-| `web/static/` | The page. Plain JavaScript modules, three.js for the 3D view, no build step. `edit.js` is the editor, `review.js` the AI review, `rebuild.js` the rebuild test, `service.js` the choice of a service or tool for both |
+| `web/static/` | The page. Plain JavaScript modules, three.js for the 3D view, no build step. `edit.js` is the editor, `review.js` the AI review, `rebuild.js` the rebuild test, `service.js` the choice of a service or tool for both, `chat.js` the chat |
 
 ## Things worth knowing
 

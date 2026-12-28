@@ -28,6 +28,8 @@ subscription or key of that tool. Keep the page open: what the tool finds appear
 
 A set that was drawn before Mechdraw had this review lacks the data for it. The tab says so and offers to draw the set again with the same options.
 
+The [chat with Claude](CHAT.md) files the tolerances that it suggests in the same list.
+
 Then go through the list, part by part. Each suggestion says what, where, why, and what it leads to. "Draw with my decisions" prints what you have accepted.
 
 ## On the command line

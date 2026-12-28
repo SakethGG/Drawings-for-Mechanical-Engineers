@@ -100,3 +100,5 @@ These are environment variables.
 | `MECHDRAW_READ_SECONDS` | `600` | Time limit for reading a file |
 | `MECHDRAW_DRAW_SECONDS` | `3600` | Time limit for drawing a set |
 | `MECHDRAW_REVIEW_SECONDS` | `7200` | Time limit for an AI review or a rebuild test |
+| `MECHDRAW_CHAT_SECONDS` | `1800` | Time limit for one answer in the chat |
+| `MECHDRAW_CLAUDE` | found by itself | The path of Claude Code for the [chat](CHAT.md) |
