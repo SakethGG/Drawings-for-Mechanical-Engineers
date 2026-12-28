@@ -257,3 +257,9 @@ def many_radii():
     for r, at in ((2, (150, 20)), (3, (115, 45)), (4, (75, 70)), (6, (35, 90)), (8, (0, 90)), (5, (115, 20)), (7, (75, 45)), (10, (35, 70))):
         s = rounded(s, r, lambda p: math.dist(p[:2], at) < 1e-6)
     return s
+
+
+def inclined_eye():
+    """A plate with a thick eye that leans back 30 degrees: a quarter of its surface is round about an axis that no main view looks along."""
+    eye = cut(fuse(box(50, 40, 45, (5, 0, 0)), cyl(50, 40, (30, 0, 45), "y")), cyl(26, 40, (30, 0, 45), "y"))
+    return cut(fuse(box(60, 90, 12), tilted(eye, (0, 0, 12), (1, 0, 0), -30)), box(200, 200, 50, (-50, -50, -50)))

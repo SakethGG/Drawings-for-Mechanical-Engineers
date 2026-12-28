@@ -294,6 +294,13 @@ def test_every_radius_has_its_place():
     assert sorted(leaders, key=lambda t: int(t[1:])) == ["R2", "R3", "R6", "R7", "R8", "R10"]
 
 
+def test_what_an_auxiliary_view_shows_is_not_left_to_the_model():
+    """The leaning eye is round about an axis of its own. VIEW D shows it in true size, so the note about the CAD model has no place."""
+    sheet, plan, opts = S.draw(S.inclined_eye())
+    assert plan.F.freeform > 0.12 and "view D" in [v["name"] for v in sheet.views]
+    assert not sheet.meta["limited"] and complete(sheet, opts)
+
+
 def test_a_radius_without_a_place_is_reported(monkeypatch):
     """No room for more leaders: the note says that some radii are left to the model, the checker names them."""
     from mechdraw.part_sheet import Dims

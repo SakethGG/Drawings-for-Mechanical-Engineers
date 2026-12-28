@@ -2334,8 +2334,9 @@ class PartSheet:
                 views["front"].datums.append(L)
 
     def _limited(self, d):
-        F = self.plan.F
-        return F.freeform > 0.12 or bool(d.model_defined)
+        F, total = self.plan.F, sum(f.area for f in self.plan.F.faces) or 1
+        shown = {k for t in self.plan.tilts for k in t.cyls}                           # an auxiliary view shows these in true size
+        return F.freeform - sum(f.area for f in F.faces if id(f) in shown) / total > 0.12 or bool(d.model_defined)
 
     def _flags(self):
         """Notes that belong to one place on the part. Their number stands in a triangle, in the list and at the leader."""
