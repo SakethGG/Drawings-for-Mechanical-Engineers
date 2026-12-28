@@ -77,6 +77,10 @@ and the tests all call it.
   sheet. If it does not fit or `qa.check_sheet` finds an error, the next smaller scale is tried. If the view would become
   too small to read, fewer secondary dimensions are used (`density` 1, 0.65, 0.4, 0.25) and the sheet gets the note about the
   limited dimensions.
+- **How missing views are found.** `PartSheet._complete` dimensions the part once at 1:1 on no sheet (`_trial`). `Dims.hidden` then holds the
+  positions that no view shows, `Dims.unseen()` the profiles that no view shows square on. Each further view and up to six cuts are
+  scored by what they would show, and the smallest set that shows most is taken. `build` draws the sheet with them and compares it
+  with the first plan if anything is still open. A free cut is named like the view it resembles, `front#0`.
 - **Nothing is left out silently.** A feature that gets no size goes into `Dims.model_defined`. From there it reaches the note on
   the sheet, `no_size` in the manifest and the check report. When you add a feature type, keep it that way.
 - **Every location once.** `Dims.loc` collects positions along x, y, z. `_emit` gives each one to the view that shows it

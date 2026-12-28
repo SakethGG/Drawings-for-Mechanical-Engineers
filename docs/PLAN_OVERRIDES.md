@@ -84,10 +84,11 @@ So when you change `front` or `up`, draw once, read the new `box`, and then set 
 | --- | --- | --- |
 | `front` | `"+x"`, `"-x"`, `"+y"`, `"-y"`, `"+z"`, `"-z"` | The side of the CAD model that faces the reader |
 | `up` | same | The direction of the CAD model that points up. Give it together with `front` |
-| `views` | list of view names | Exactly these views. The front view is always first and always there |
+| `views` | list of view names | Exactly these views. The front view is always first and always there. Without this key, views are added by themselves for shapes that nothing shows |
 | `section` | `{"view": "right", "at": 12.5}` | That view becomes a section. `at` is the position of the cut along the axis the view looks along (last column of the table) |
 | `section` | `{"axis": "y", "at": 0}` | The same, and the view is chosen for you |
 | `section` | `false` | No section |
+| `section` | not given | A section is chosen when there are bores or pockets. One more is added, free on the sheet (`front#0` in `sections` of the plan), when a wall or pocket is hidden from all sides. With `section` in the plan there is only the one you name |
 | `datums` | `{"A": {"axis": "z", "at": 0}, "B": {"diameter": 62}}` | These surfaces carry the letters, instead of the ones chosen for you. A flat face is given by axis and position, a bore or boss by its diameter (with `axis` when several axes have that diameter). Dimensions start from the flat ones |
 | `origin` | `{"x": 0, "y": -20}` | The dimensions of this axis start here. The letters stay where they are |
 | `scale` | `"1:2"` | Fixed scale. The sheet gets an error when it does not fit |
