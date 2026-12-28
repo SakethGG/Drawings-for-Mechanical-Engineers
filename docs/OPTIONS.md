@@ -94,7 +94,7 @@ These are environment variables.
 | --- | --- | --- |
 | `MECHDRAW_DATA` | `data/` in the repository | Uploads and results |
 | `MECHDRAW_MAX_MB` | `300` | Largest upload |
-| `MECHDRAW_KEEP_HOURS` | `168` | Jobs are deleted after this time |
+| `MECHDRAW_KEEP_HOURS` | `168` | Jobs are deleted this long after their last change. `inf`: never |
 | `MECHDRAW_JOBS` | `1` | Jobs that run at the same time. Each one already uses several cores |
 | `MECHDRAW_READ_SECONDS` | `600` | Time limit for reading a file |
 | `MECHDRAW_DRAW_SECONDS` | `3600` | Time limit for drawing a set |

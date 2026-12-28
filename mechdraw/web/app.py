@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import mimetypes
 import os
 import re
@@ -212,10 +213,15 @@ async def housekeeping():
     while True:
         for d in DATA.iterdir():
             f = d / "job.json"
-            f, hours = (f, KEEP_HOURS) if f.exists() else (d, 24)        # without job.json: what is left of a deleted job
-            if JOB_ID.fullmatch(d.name) and d.name not in RUNNING and time.time() - f.stat().st_mtime > hours * 3600:
+            last, hours = (when(d), KEEP_HOURS) if f.exists() else (d.stat().st_mtime, 24)          # without job.json: what is left of a deleted job
+            if JOB_ID.fullmatch(d.name) and d.name not in RUNNING and time.time() - last > hours * 3600:
                 remove(d)
         await asyncio.sleep(3600)
+
+
+def when(d):
+    """The last change of a job, in seconds since 1970."""
+    return max((f.stat().st_mtime for f in (d / "job.json", d / "out" / "manifest.json") if f.is_file()), default=time.time())
 
 
 @asynccontextmanager
@@ -246,6 +252,14 @@ async def headers(request: Request, call_next):
     return r
 
 
+def local(request: Request):
+    """A key costs money, and paths and the list of drawings are private. So this answers only to the page itself, on the computer that runs the server:
+    other computers have another address, other web pages cannot send this header, and a trick with DNS shows in the host name."""
+    here = ("127.0.0.1", "::1", "localhost")
+    if not request.client or request.client.host not in here or request.url.hostname not in here or request.headers.get("x-mechdraw") != "1":
+        raise HTTPException(403, "This is only possible on the computer that runs Mechdraw, at http://127.0.0.1 or http://localhost")
+
+
 # ---------------------------------------------------------------------- API
 @app.get("/api/meta")
 def meta():
@@ -255,7 +269,8 @@ def meta():
                 materials=["ALUMINIUM 6061-T6", "ALUMINIUM 7075-T6", "STEEL S235", "STEEL S355", "STEEL C45 (1045)", "STEEL 42CRMO4 (4140)",
                            "STAINLESS STEEL 304", "STAINLESS STEEL 316", "CAST IRON EN-GJL-250", "BRASS", "BRONZE", "COPPER",
                            "TITANIUM TI-6AL-4V", "ABS", "PLA", "PETG", "NYLON PA12", "POM (DELRIN)", "PEEK", "POLYCARBONATE", "RUBBER"],
-                weighed=sorted(DENSITY), examples=[dict(id=k, name=n) for k, (n, p) in EXAMPLES.items() if p.exists()])
+                weighed=sorted(DENSITY), keep_hours=KEEP_HOURS if math.isfinite(KEEP_HOURS) else None,
+                examples=[dict(id=k, name=n) for k, (n, p) in EXAMPLES.items() if p.exists()])
 
 
 @app.post("/api/jobs", status_code=201)
@@ -295,6 +310,20 @@ async def create(file: UploadFile | None = File(None), example: str = Form("")):
     save(d, True, id=jid, name=name, file=fname, created=time.time(), state="queued", progress=0, message="Waiting for a free slot", error="")
     start(jid, "read")
     return status(jid)
+
+
+@app.get("/api/jobs", dependencies=[Depends(local)])
+def jobs():
+    """What has been drawn on this computer, the last change first. Whoever knows the id of a job can open it, so other computers get no list."""
+    out = []
+    for d in DATA.iterdir():
+        try:
+            if JOB_ID.fullmatch(d.name) and (d / "job.json").is_file():
+                j, n = read(d), sorted(p.name for p in (d / "out" / "png").glob("*.png"))
+                out.append({k: j.get(k) for k in ("id", "name", "file", "state")} | dict(changed=when(d), sheets=len(n), picture=f"png/{n[0]}" if n else None))
+        except (OSError, ValueError):                    # just being deleted
+            continue
+    return sorted(out, key=lambda j: -j["changed"])
 
 
 @app.get("/api/jobs/{jid}")
@@ -470,14 +499,6 @@ async def plan_sheet(jid: str, page: int, request: Request):
 
 
 # ------------------------------------------------- AI: rebuild and review
-def local(request: Request):
-    """A key costs money and paths are private. So this answers only to the page itself, on the computer that runs the server:
-    other computers have another address, other web pages cannot send this header, and a trick with DNS shows in the host name."""
-    here = ("127.0.0.1", "::1", "localhost")
-    if not request.client or request.client.host not in here or request.url.hostname not in here or request.headers.get("x-mechdraw") != "1":
-        raise HTTPException(403, "AI models can only be used on the computer that runs Mechdraw, at http://127.0.0.1 or http://localhost")
-
-
 async def body_of(request, **fields):
     """The JSON object of a request with these text fields. The value here is the longest text that is allowed."""
     raw = await request.body()
@@ -660,12 +681,17 @@ TYPES = {".pdf": "application/pdf", ".svg": "image/svg+xml", ".png": "image/png"
          ".md": "text/markdown; charset=utf-8", ".json": "application/json"}
 
 
-@app.get("/api/jobs/{jid}/files/{path:path}")
-def files(jid: str, path: str, download: bool = False):
+def drawn_file(jid, path):
     base = (folder(jid) / "out").resolve()
     f = (base / path).resolve()
     if not f.is_relative_to(base) or not f.is_file() or f.suffix not in TYPES:
         raise HTTPException(404, "File not found")
+    return f
+
+
+@app.get("/api/jobs/{jid}/files/{path:path}")
+def files(jid: str, path: str, download: bool = False):
+    f = drawn_file(jid, path)
     # The stamp in the URL changes with every run, so previews can be cached.
     return FileResponse(f, media_type=TYPES[f.suffix], filename=f.name if download else None, headers={"Cache-Control": "private, max-age=3600"})
 
