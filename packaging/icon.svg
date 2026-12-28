@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d3e1ec"/></linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c86d1"/><stop offset="1" stop-color="#0b4a85"/></linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc08f"/><stop offset="1" stop-color="#ff9a55"/></linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe0c6"/><stop offset="1" stop-color="#ffc79c"/></linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8d40"/><stop offset="1" stop-color="#e9701e"/></linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8701f"/><stop offset="1" stop-color="#bf4f0a"/></linearGradient>
+    <linearGradient id="hole" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a2405"/><stop offset="1" stop-color="#a34610"/></linearGradient>
+    <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+    <clipPath id="left"><path d="M0 0H512V1024H0z"/></clipPath>
+    <clipPath id="right"><path d="M512 0H1024V1024H512z"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <path fill="url(#paper)" d="M100 100H512V924H100z"/>
+    <path fill="url(#blue)" d="M512 100H924V924H512z"/>
+    <path stroke="#fff" stroke-opacity=".14" stroke-width="4" d="M581 100V924M650 100V924M719 100V924M788 100V924M857 100V924M512 167H924M512 236H924M512 305H924M512 374H924M512 443H924M512 512H924M512 581H924M512 650H924M512 719H924M512 788H924M512 857H924"/>
+    <rect x="102" y="102" width="820" height="820" rx="184" fill="none" stroke="#0b2b45" stroke-opacity=".16" stroke-width="4"/>
+  </g>
+  <g clip-path="url(#left)">
+    <path fill="url(#edge)" d="M512 261.8Q436.5 261.8 361 280.9Q285.5 318.3 210 431.9Q285.5 469.3 361 582.9Q436.5 563.8 512 563.8z"/>
+    <path fill="url(#side)" d="M210 431.9Q285.5 469.3 361 582.9L361 768.3L210 617.3z"/>
+    <path fill="url(#front)" d="M361 582.9Q436.5 563.8 512 563.8L512 768.3H361z"/>
+    <path fill="url(#top)" d="M512 263.2A248.5 143.4 0 0 0 512 550.1z"/>
+    <path fill="url(#hole)" d="M512 331.2A130.8 75.5 0 0 0 512 482.2z"/>
+    <path fill="none" stroke="#ffb37d" stroke-opacity=".55" stroke-width="7" d="M512 365.2A130.8 75.5 0 0 0 385.2 446.7M512 399.2A130.8 75.5 0 0 0 399.5 468.7"/>
+  </g>
+  <g clip-path="url(#right)" fill="none" stroke="#fff" stroke-width="20" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M512 261.8Q587.5 261.8 663 280.9M663 280.9Q738.5 318.3 814 431.9M512 563.8Q587.5 563.8 663 582.9Q738.5 469.3 814 431.9L814 617.3L663 768.3H482M663 582.9L663 768.3"/>
+    <path d="M512 331.2A130.8 75.5 0 0 1 512 482.2"/>
+    <path stroke-width="9" d="M512 263.2A248.5 143.4 0 0 1 512 550.1M512 310.8A166.1 95.9 0 0 1 512 502.6"/>
+  </g>
+  <g stroke="#ffb27a" stroke-width="9" stroke-linecap="round">
+    <path fill="none" d="M842.0 406.7H890.0M842.0 617.3H890.0M872.0 440.7V583.3"/>
+    <path stroke="none" fill="#ffb27a" d="M872.0 409.7l13 40h-26zM872.0 614.3l13-40h-26z"/>
+  </g>
+</svg>
