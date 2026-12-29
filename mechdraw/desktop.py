@@ -131,6 +131,20 @@ def at_quit(fn):
     NSNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(NSApplicationWillTerminateNotification, None, None, lambda _: fn())
 
 
+def apart():
+    """Gives the page of the check a memory of its own, which is gone afterwards. What the person has chosen in the application must neither take part in the check, where it
+    could start an AI, nor change. private_mode of the window toolkit is not the way: on a Mac it deletes the choices of the person."""
+    import objc
+    import WebKit
+    from webview.platforms.cocoa import BrowserView
+    page = BrowserView.WebKitHost                        # its methods call it by this name, so it cannot be replaced by a class made from it
+
+    def initWithFrame_configuration_(self, frame, config):
+        config.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
+        return objc.super(page, self).initWithFrame_configuration_(frame, config)
+    objc.classAddMethods(page, [objc.selector(initWithFrame_configuration_, signature=WebKit.WKWebView.instanceMethodForSelector_("initWithFrame:configuration:").signature)])
+
+
 def fail(window, error):
     from html import escape
     logging.exception("Mechdraw could not start")
@@ -186,6 +200,8 @@ class Check:
             AppHelper.callAfter(lambda: (window.native.setCollectionBehavior_(1 | 1 << 8), window.native.setLevel_(3), window.native.setIgnoresMouseEvents_(True), window.native.orderFrontRegardless()))
         try:
             self.until(window, shown("#upload") + " && document.querySelector('#examples button')", 60)
+            if window.run_js("localStorage.length"):
+                raise ValueError("The page knows choices of the person. They could start an AI, see apart()")
             self.step("the page is there")
             window.run_js("document.querySelector('#examples button').click()")
             self.until(window, shown("#setup"), 180)
@@ -253,12 +269,14 @@ def main(check=None):
         if check:
             check(window, face, service)
 
+    if MAC and check:
+        apart()
     if MAC:                                              # opens where it was closed, in the same size
         window.events.before_show += lambda: (window.native.setFrameUsingName_("Mechdraw"), window.native.setFrameAutosaveName_("Mechdraw"))
     window.events.closing += closing
     at_quit(service.stop)
     webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
-    webview.start(run, private_mode=False, storage_path=str(where / "window"), localization={"global.quitConfirmation": QUESTION}, debug=bool(os.environ.get("MECHDRAW_DEBUG")))
+    webview.start(run, private_mode=False, storage_path=str((check.folder if check else where) / "window"), localization={"global.quitConfirmation": QUESTION}, debug=bool(os.environ.get("MECHDRAW_DEBUG")))
     service.stop()
     return 0 if not check or check.report["ok"] else 1
 

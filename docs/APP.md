@@ -47,7 +47,7 @@ Then test what was built. This opens the window, draws an example, saves a PDF a
 MECHDRAW_HOME=/tmp/mechdraw-test dist/Mechdraw.app/Contents/MacOS/Mechdraw --check /tmp/mechdraw-check
 ```
 
-`MECHDRAW_HOME` keeps the test away from your own drawings. The exit code is 0 when everything worked.
+`MECHDRAW_HOME` keeps the test away from your own drawings. It does not use what you have chosen in the application either, so no AI is asked. The exit code is 0 when everything worked.
 
 | File | Purpose |
 | --- | --- |
