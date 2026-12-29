@@ -194,15 +194,17 @@ class Turn:
         except Exception as e:                           # never leave the panel waiting
             self.bad = f"{type(e).__name__}: {e}"
         finally:
-            await self.end()
-            WORKING.pop(self.jid, None)
-            self.close()
-            if self.stopped:
-                self.add("note", text="Stopped")
-            elif self.bad:
-                self.add("error", text=str(programs.trouble(self.who, self.bad)))
-            if (self.d / CHAT).is_dir():                 # not deleted meanwhile
-                store(self.d, self.chat)
+            try:
+                await self.end()
+                self.close()
+                if self.stopped:
+                    self.add("note", text="Stopped")
+                elif self.bad:
+                    self.add("error", text=str(programs.trouble(self.who, self.bad)))
+                if (self.d / CHAT).is_dir():             # not deleted meanwhile
+                    store(self.d, self.chat)
+            finally:
+                WORKING.pop(self.jid, None)              # last of all: from now on the page gets what is in the file
 
     async def once(self):
         self.bad, done, last = "", False, ""

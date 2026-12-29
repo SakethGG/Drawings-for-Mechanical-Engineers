@@ -205,6 +205,19 @@ def test_a_material_draws_the_whole_set_and_a_rejected_change_nothing(web, job):
     assert [i["state"] for i in web.get(f"/api/jobs/{job}/chat").json()["items"] if i["kind"] == "change"] == ["accepted", "rejected"]
 
 
+def test_an_answer_is_saved_before_it_counts_as_finished(web, job, monkeypatch):
+    """The page may ask at any moment, also while the conversation is being saved. Told too early that nobody is writing, it read the file from before and missed the last card."""
+    a, busy = web.module.assistant, []
+    store = a.store
+
+    def save(d, chat):
+        busy.append(a.shown(job, d, False)["busy"])      # what the page would be told now
+        store(d, chat)
+    monkeypatch.setattr(a, "store", save)
+    assert say(web, job, proposed("Material", dict(parts={first_part(web, job): dict(material="BRASS")})))[-1]["kind"] == "change"
+    assert len(busy) > 2 and all(busy[1:])               # the first time is before the program starts
+
+
 @pytest.mark.parametrize("who, name", [("claude-code", "Claude"), ("codex", "Codex")])
 def test_a_tolerance_waits_in_the_review(web, job, who, name):
     j = web.get(f"/api/jobs/{job}").json()
