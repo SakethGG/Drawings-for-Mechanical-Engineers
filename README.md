@@ -11,8 +11,11 @@ a dimensioned sheet for every made part. As PDF, DXF and SVG, checked by a progr
 
 ## Start
 
-You need no Docker. Unpack the zip file first, then follow the steps for your computer. The first start installs everything
-into this folder and takes a few minutes (internet connection, about 600 MB). After that it takes seconds.
+**Get the files:** on [the GitHub page](https://github.com/SakethGG/Drawings-for-Mechanical-Engineers) press **Code**, then **Download ZIP**, and
+unpack the file. Or run `git clone https://github.com/SakethGG/Drawings-for-Mechanical-Engineers.git`.
+
+Then follow the steps for your computer. You need no Docker. The first start installs everything into this folder and takes a few
+minutes (internet connection, about 600 MB). After that it takes seconds.
 
 **Windows 10 or 11**
 
