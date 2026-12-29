@@ -256,6 +256,8 @@ async def headers(request: Request, call_next):
     if not request.url.path.startswith("/api/docs"):
         r.headers["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; "
                                                 "object-src 'none'; base-uri 'none'; frame-ancestors 'self'")
+    if not request.url.path.startswith("/api/"):         # after an update the files of the page have to fit together, so a browser asks each time. What has not changed is not sent again
+        r.headers["Cache-Control"] = "no-cache"
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "same-origin"
     return r

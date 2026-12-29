@@ -50,6 +50,9 @@ def job(web):
 def test_the_page_and_its_choices(web):
     page = web.get("/")
     assert page.status_code == 200 and "app.js" in page.text and "default-src 'self'" in page.headers["content-security-policy"]
+    script = web.get("/app.js")
+    assert page.headers["cache-control"] == script.headers["cache-control"] == "no-cache"                          # never a new page with old scripts
+    assert web.get("/app.js", headers={"If-None-Match": script.headers["etag"]}).status_code == 304
     m = web.get("/api/meta").json()
     assert {"A4", "A3", "A2", "A1", "A0", "ANSI B"} <= set(m["sheets"]) and len(m["examples"]) == 2 and m["max_mb"] == 2
 
