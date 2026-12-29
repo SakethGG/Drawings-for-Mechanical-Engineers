@@ -32,15 +32,19 @@ A sheet with the note "Limited-dimension drawing" leaves shapes to the CAD model
 
 ## On the web page
 
-Draw a set and open the tab **Rebuild test** next to the sheets.
+**Before you draw:** turn on "Let an AI agent rebuild the parts", right above "Generate drawings". Choose who does it, and see how many requests it can take. The test then starts
+by itself as soon as the set is drawn, and the sheets are shown with their results. You may close the page in the meantime. While the switch is off, no AI is used. The page
+remembers your choice for the next file. If the agent cannot be used, you get the drawings all the same, and the reason.
+
+**When a set is drawn:** open the tab **Rebuild test** next to the sheets.
 
 - **With your Claude or ChatGPT plan**: no API key. Install Claude Code or Codex and sign in once, see [`CHAT.md`](CHAT.md). Then choose who does it and start.
 - **With an API key**: choose the service and the model, start.
 - **In a terminal**: "Prepare the sheets" writes them into a folder outside of the project, where the tool finds nothing else about the parts. Paste the command, wait until
   the page says that parts have been built, and press "Compare with the model".
 
-With a plan or a key, tick "Do this after every drawing, before the sheets are shown", and each new set is tested before you see it. Sheets that passed and have not
-changed are not tested again.
+"Do this after every drawing, before the sheets are shown" is the same switch as the one above "Generate drawings". It also holds when the AI review or the chat has the whole set
+drawn again. Sheets that passed and have not changed are not tested again. The way through a terminal cannot start by itself.
 
 Each thumbnail then shows "Same part" or "Differs". The [AI review](AI_REVIEW.md) gets the differences and can change the views.
 

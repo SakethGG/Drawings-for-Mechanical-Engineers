@@ -34,8 +34,9 @@ and no need for Python or a browser. It runs on macOS 14 or later. See [`docs/AP
 
 **Linux**: run `python3 start.py` in this folder.
 
-On the page, drop a STEP file, choose the sheet size and the other options, and press **Generate drawings**. Two examples are on
-the start page. It also lists **your drawings**, to open or delete them.
+On the page, drop a STEP file, choose the sheet size and the other options, and press **Generate drawings**. A switch above that
+button lets an AI agent [test the sheets](docs/REBUILD.md) right after. It is off until you turn it on. Two examples are on the
+start page. It also lists **your drawings**, to open or delete them.
 
 Mechdraw needs Python 3.11, 3.12, 3.13 or 3.14 (64-bit). **Python 3.15 does not work yet**: the geometry library is not
 available for it.
@@ -99,7 +100,8 @@ Creo or CATIA files cannot be read directly.
 - **Let Claude or Codex work on it.** In a chat next to the sheets they improve a sheet, explain findings and suggest fits. You see
   the new sheet first, and nothing changes before you accept it. See [`docs/CHAT.md`](docs/CHAT.md).
 - **Test it by rebuilding.** An AI model that sees only a detail sheet builds the part again, and the result is compared with
-  your model. A difference shows that the sheet lacks something. See [`docs/REBUILD.md`](docs/REBUILD.md).
+  your model. A difference shows that the sheet lacks something. Turn it on before you draw, or start it later. See
+  [`docs/REBUILD.md`](docs/REBUILD.md).
 
 The last three are optional, and the only parts that send anything over the internet. **They need no API key**: with a Claude or ChatGPT
 plan, Claude Code or Codex on your computer does the work. The review and the rebuild test also run with an API key, or with a model on

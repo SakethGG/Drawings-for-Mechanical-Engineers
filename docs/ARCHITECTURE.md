@@ -107,6 +107,9 @@ and the tests all call it.
 - **Two layers.** `sheets.json.gz` holds the sheets as they were generated, `edits.json` what a person has changed. `pipeline.publish` lays one over the other,
   checks, and writes the files. `pipeline.rewrite` does it again without the model and writes only the sheets that differ. While it writes, a file named
   `unfinished` lies in the folder: if it is still there at the next start, all sheets are written.
+- **What follows a drawing.** A request that draws the whole set may carry a wish, `?rebuild_by=codex`: see `wished` in `web/app.py`. When the set is drawn, the same task checks who can
+  do it (`granted`) and starts the rebuild test, so the page may be closed. The state of the job goes from `drawing` to `queued` without a `done` in between. The key is
+  looked up at that moment and never stored with the job.
 - **A program of somebody else.** `ai/programs.py` knows the command lines and the output of Claude Code and Codex. Both change often. `tests/fake_programs.py` plays them as they were at
   versions 2.1.353 and 0.167.1. When a new version stops working, compare it with this file first. Settings that switch tools off must be tried with the real program: an unknown
   setting of Codex is ignored without a word.
