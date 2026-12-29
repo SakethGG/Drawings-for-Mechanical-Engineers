@@ -1,24 +1,31 @@
 // The AI review: how to start it, and the list where a person accepts, changes or rejects what it suggests.
 // Everything that comes from a model or a CAD file is set as text, never as HTML.
-import { json } from './service.js';
+import { count, json } from './service.js';
 
 export function createReview({ S, el, api, guard, follow, go, setBadge, service }) {
-  const P = { note: '', again: false, open: {}, edit: null };
+  const P = { note: '', again: false, parts: null, open: {}, edit: null };                  // parts: the ones to review, or null for all
   const root = () => document.querySelector('#review');
   const review = () => S.job?.review;
   const all = r => [...r.items, ...r.views];
   const open_ = r => all(r).filter(i => i.state === 'proposed').length + r.questions.filter(q => q.state === 'open').length;
 
   // ------------------------------------------------------------ starting it
-  const start = guard(async () => { P.again = false; await service.start('review', { note: P.note }); });
+  const start = guard(async () => { const parts = (P.parts || []).join(','); await service.start('review', { note: P.note, parts }); P.again = false; P.parts = null; });
   function intro() {
-    const w = service.P.ways.review;
+    const w = service.P.ways.review, made = S.job.result.sheets.filter(s => s.part), here = S.job.result.sheets[S.page];
+    if (!made.length) return el('p', { class: 'hint' }, 'This set has no detail sheets. Turn them on under "Sheets to draw".');
+    const n = P.parts?.length || made.length, step = w.requests.map((v, i) => (v - w.one[i]) / Math.max(made.length - 1, 1));
+    const some = here?.part ? [here.part] : null, left = review()?.left?.filter(id => made.some(s => s.part === id)) || [], same = a => JSON.stringify(a) === JSON.stringify(P.parts);
+    const choice = [[null, `All ${count(made.length, 'part')}`], left.length && [left, `The ${count(left.length, 'part')} that ${left.length === 1 ? 'is' : 'are'} left`], some && made.length > 1 && [some, `Only ${here.title}, the sheet that is open`],
+      P.parts && !same(left) && !same(some) && [P.parts, `Only ${count(P.parts.length, 'part')}`]].filter(Boolean);
+    const scope = choice.length > 1 && el('div', { class: 'field' }, el('label', { htmlFor: 'ai-scope' }, 'Which parts'), el('select', { id: 'ai-scope', onchange: e => { P.parts = choice[e.target.value][0]; draw(); } },
+      ...choice.map(([ids, text], i) => el('option', { value: i, selected: same(ids) }, text))));
     const note = el('div', { class: 'field' }, el('label', { htmlFor: 'ai-note' }, 'What should it know? Load, speed, how the parts are made'), el('textarea', { id: 'ai-note', rows: 3, maxLength: 1500, value: P.note, oninput: e => P.note = e.target.value }));
     return service.form({ name: 'ai-mode', title: 'Let an AI model review this set',
       about: ['It improves the views, suggests tolerances with a reason for each, and lists what only you can decide. No tolerance is printed before you accept it.'],
-      key: { go: 'Start the review', begin: start, sends: 'Pictures of the sheets, part names and sizes', requests: w.requests, extra: [note] },
+      key: { go: 'Start the review', begin: start, sends: 'Pictures of the sheets, part names and sizes', requests: w.one.map((v, i) => Math.round(v + step[i] * (n - 1))), extra: [scope, note].filter(Boolean) },
       tool: () => [...service.commands(w), el('p', { class: 'hint' }, 'Keep this page open. What the tool finds appears here, and you decide about it here.')],
-      back: review() && ['Back to the suggestions', () => { P.again = false; draw(); }] });
+      back: review() && ['Back to the suggestions', () => { P.again = false; P.parts = null; draw(); }] });
   }
 
   // ------------------------------------------------------------ deciding
@@ -68,14 +75,16 @@ export function createReview({ S, el, api, guard, follow, go, setBadge, service 
   }
   function list(r) {
     const n = s => all(r).filter(i => i.state === s).length, sheets = S.job.result.sheets, names = Object.fromEntries(S.job.result.parts.map(p => [p.id, p]));
+    const again = parts => guard(async () => { await service.ways(); P.again = true; P.parts = parts; draw(); }), left = (r.left || []).filter(id => sheets.some(s => s.part === id));
     const ids = [...new Set([...sheets.filter(s => s.part).map(s => s.part), ...all(r).map(i => i.part), ...r.questions.map(q => q.part)])].filter(Boolean);
     return [
       r.summary && el('p', { class: 'summary' }, r.summary),
       el('p', { class: 'hint' }, `${r.by}, ${r.made}. ${n('accepted')} accepted, ${n('rejected')} rejected, ${n('proposed')} open.`),
       group('', 'Whole set', '', null, r),
       ...ids.map(id => group(id, names[id]?.name || id, r.roles[id], sheets.find(s => s.part === id)?.page ?? null, r)),
+      left.length > 0 && el('div', { class: 'verdict bad' }, el('b', {}, `${count(left.length, 'part')} left`), el('span', {}, `The review stopped early. ${r.stopped || ''}`), el('button', { class: 'btn', type: 'button', onclick: again(left) }, left.length === 1 ? 'Go on with it' : 'Go on with them')),
       r.problems?.length > 0 && el('details', { open: P.open._ ?? false, ontoggle: e => { if (e.target.isConnected) P.open._ = e.target.open; } }, el('summary', {}, el('span', {}, 'Left out'), el('em', {}, String(r.problems.length))), el('div', { class: 'group' }, el('p', { class: 'hint' }, 'These suggestions did not fit the part, or a step failed.'), el('ul', {}, ...r.problems.map(p => el('li', {}, p))))),
-      el('button', { class: 'link', type: 'button', onclick: guard(async () => { await service.ways(); P.again = true; draw(); }) }, 'Run another review'),
+      el('button', { class: 'link', type: 'button', onclick: again(null) }, 'Run another review'),
       el('div', { class: 'print' }, el('p', { class: 'hint' }, r.pending ? 'The sheets do not show your latest decisions yet.' : 'The sheets show what you have accepted.'), el('button', { class: 'btn main', type: 'button', disabled: !r.pending, onclick: print }, 'Draw with my decisions')),
     ].filter(Boolean);
   }
@@ -94,5 +103,5 @@ export function createReview({ S, el, api, guard, follow, go, setBadge, service 
     }
     box.scrollTop = top;
   }
-  return { draw, news() { P.again = false; draw(); }, reset() { P.open = {}; P.edit = null; }, turned() { P.open = Object.fromEntries(Object.entries(P.open).filter(([k]) => k === '' || k === '_')); } };
+  return { draw, news() { P.again = false; P.parts = null; draw(); }, reset() { P.open = {}; P.edit = null; P.parts = null; }, turned() { P.open = Object.fromEntries(Object.entries(P.open).filter(([k]) => k === '' || k === '_')); } };
 }

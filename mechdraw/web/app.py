@@ -5,7 +5,7 @@ Every job is a folder (input.step, parts.json, model.json.gz, options.json, out/
 a restart. Geometry work runs in child processes: a bad file can crash a child but not the server.
 
 There is no login. The server listens on 127.0.0.1 unless told otherwise; put it behind your own
-authentication before you expose it. What uses an API key works only on the computer that runs the server.
+authentication before you expose it. What uses an API key or the plan of a person works only on the computer that runs the server.
 """
 from __future__ import annotations
 
@@ -32,6 +32,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import __version__, approval, edit, rebuild
+from ..ai import programs
+from ..ai.programs import PROGRAMS
 from ..ai.providers import OWN_ADDRESS, PROVIDERS, AIError, connect
 from ..standards import ANSI_SERIES, DENSITY, ISO_SERIES, SCALES, SHEETS, Options, scale_text
 from . import assistant, keys, tools
@@ -260,7 +262,7 @@ async def headers(request: Request, call_next):
 
 
 def local(request: Request):
-    """A key costs money, and paths and the list of drawings are private. So this answers only to the page itself, on the computer that runs the server:
+    """A key or a plan costs money, and paths and the list of drawings are private. So this answers only to the page itself, on the computer that runs the server:
     other computers have another address, other web pages cannot send this header, and a trick with DNS shows in the host name."""
     here = ("127.0.0.1", "::1", "localhost")
     if not request.client or request.client.host not in here or request.url.hostname not in here or request.headers.get("x-mechdraw") != "1":
@@ -544,8 +546,9 @@ def finished(jid):
 
 
 @app.get("/api/jobs/{jid}/ai", dependencies=[Depends(local)])
-def ai_ways(jid: str):
-    """The two ways to a review or a rebuild: a provider with a key, or a tool of the person's own that runs in a terminal."""
+def ai_ways(jid: str, check: bool = False):
+    """The ways to a review or a rebuild: a program that is signed in with a plan of the person, a service with a key, or a tool of their own in a terminal.
+    check: look again whether the programs are installed and signed in."""
     from ..ai import agents, rebuilder
     d = folder(jid)
     man, have = drawn(d), keys.known()
@@ -553,8 +556,9 @@ def ai_ways(jid: str):
     task = (f"Review a set of drawings with the skill in .claude/skills/cad-drawings/SKILL.md, section Review for approval. The drawings are in {at('out')}, the model is "
             f"{at('input.step')} and the options are {at('options.json')}. Work out which views, which tolerances and which decisions of a person each part needs, and file "
             f"everything with mechdraw suggest {at('out')} FILE. Do not draw into {at('out')} and do not approve anything. I decide on the web page.")
-    return dict(providers=[dict(id=k, name=p["name"], keys=p["keys"], model=p["model"], base_url=p["base_url"], own_address=k in OWN_ADDRESS, key=have.get(k, "")) for k, p in PROVIDERS.items()],
-                review=dict(requests=agents.requests_needed(man), **typed(WORK, task)), rebuild=dict(requests=rebuilder.requests_needed(man)))
+    return dict(programs=programs.known(check), providers=[dict(id=k, name=p["name"], keys=p["keys"], model=p["model"], base_url=p["base_url"], own_address=k in OWN_ADDRESS, key=have.get(k, ""))
+                                                           for k, p in PROVIDERS.items() if k not in PROGRAMS],
+                review=dict(requests=agents.requests_needed(man), one=agents.requests_needed(man, 1), **typed(WORK, task)), rebuild=dict(requests=rebuilder.requests_needed(man)))
 
 
 def typed(where, task):
@@ -585,8 +589,10 @@ async def ai_forget(request: Request):
 
 @app.post("/api/jobs/{jid}/review", status_code=202, dependencies=[Depends(local)])
 async def review(jid: str, request: Request):
-    b = await body_of(request, model=200, base_url=300, note=1500)
-    return ask(jid, finished(jid), "review", b)
+    """A model looks at the set and suggests views and tolerances. parts: ids with commas between them, or nothing for all."""
+    b = await body_of(request, model=200, base_url=300, note=1500, parts=4000)
+    d = finished(jid)
+    return await ask(jid, d, "review", b, [s["part"] for s in drawn(d)["sheets"] if s.get("part")])
 
 
 @app.post("/api/jobs/{jid}/rebuild", status_code=202, dependencies=[Depends(local)])
@@ -594,11 +600,7 @@ async def rebuild_(jid: str, request: Request):
     """A model builds the parts again from their sheets. parts: ids with commas between them, or nothing for all."""
     b = await body_of(request, model=200, base_url=300, parts=4000)
     d = finished(jid)
-    have = testable(d)
-    b["parts"] = [p for p in b["parts"].split(",") if p]
-    if set(b["parts"]) - set(have):
-        raise HTTPException(422, "There is no such detail sheet")
-    return ask(jid, d, "rebuild", b)
+    return await ask(jid, d, "rebuild", b, testable(d))
 
 
 def testable(d):
@@ -650,14 +652,22 @@ async def compare(jid: str):
     return JSONResponse(status(jid), 202)
 
 
-def ask(jid, d, kind, b):
-    if not b["model"]:
+async def ask(jid, d, kind, b, have):
+    """Starts a review or a rebuild of the parts that are named, out of those that have a detail sheet."""
+    b["parts"] = [p for p in b["parts"].split(",") if p]
+    if set(b["parts"]) - set(have):
+        raise HTTPException(422, "There is no such detail sheet")
+    if not b["model"] and b["provider"] not in PROGRAMS:
         raise HTTPException(422, "Choose a model")
-    b["key"] = keys.find(b["provider"], b["base_url"])[0]
+    b["key"] = "" if b["provider"] in PROGRAMS else keys.find(b["provider"], b["base_url"])[0]
     try:
-        connect(b["provider"], b["model"], b["key"], b["base_url"])
+        await run_in_threadpool(connect, b["provider"], b["model"], b["key"], b["base_url"])
     except AIError as e:
-        raise HTTPException(422, str(e))
+        raise HTTPException(409 if b["provider"] in PROGRAMS else 422, str(e))
+    if jid in RUNNING:
+        raise HTTPException(409, "This job is still running")
+    if jid in assistant.WORKING:                         # both would file suggestions into this set
+        raise HTTPException(409, "The last answer in the chat is still being written")
     save(d, state="queued", task=kind, progress=0, message="Waiting for a free slot", error="")
     start(jid, kind, b)
     return JSONResponse(status(jid), 202)

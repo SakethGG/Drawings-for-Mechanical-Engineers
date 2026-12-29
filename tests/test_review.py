@@ -5,9 +5,10 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 
 import pytest
-from conftest import ROOT
+from conftest import ROOT, stand_ins
 from fake_ai import KEY, Fake, answer
 from fastapi.testclient import TestClient
 from test_web import wait
@@ -15,9 +16,11 @@ from test_web import wait
 from mechdraw import approval
 from mechdraw.ai import providers
 from mechdraw.ai.agents import Review, to_plan
+from mechdraw.ai.programs import KNOWN, PROGRAMS
 from mechdraw.standards import Options
 
 HERE, LOCAL = "http://127.0.0.1", {"X-Mechdraw": "1"}
+SCRIPTS = pytest.mark.skipif(sys.platform == "win32", reason="the stand-ins for the programs are scripts with a #! line")
 
 
 @pytest.fixture(scope="module")
@@ -30,19 +33,24 @@ def web(tmp_path_factory):
     for p in providers.PROVIDERS.values():
         if p["env"]:
             mp.delenv(p["env"], raising=False)
+    stand_ins(tmp_path_factory.mktemp("programs"), mp)
     import mechdraw.web.app as app
     importlib.reload(app)
     with TestClient(app.app, base_url=HERE, client=("127.0.0.1", 50000)) as c:
         c.app_module = app
         yield c
+    KNOWN.clear()
     mp.undo()
 
 
 @pytest.fixture(scope="module")
-def job(web):
+def job(web, tmp_path_factory):
     j = wait(web, web.post("/api/jobs", data={"example": "bracket_vise"}).json()["id"], "ready")
     web.post(f"/api/jobs/{j['id']}/draw", json={})
-    return wait(web, j["id"], "done")
+    j = wait(web, j["id"], "done")
+    web.untouched = tmp_path_factory.mktemp("set") / "job"               # as it is now: the tests accept suggestions and draw it again
+    shutil.copytree(web.app_module.DATA / j["id"], web.untouched)
+    return j
 
 
 @pytest.fixture
@@ -50,6 +58,17 @@ def out(web, job, tmp_path):
     """A copy of the finished set, without a review."""
     shutil.copytree(web.app_module.DATA / job["id"] / "out", tmp_path / "out", ignore=shutil.ignore_patterns("review.json"))
     return tmp_path / "out"
+
+
+@pytest.fixture
+def another(web, job):
+    """The finished set as a job of its own, without a review or anything that another test has decided."""
+    jid, data = f"{time.time_ns():016d}"[-16:], web.app_module.DATA
+    shutil.copytree(web.untouched, data / jid)
+    f = data / jid / "job.json"
+    f.write_text(json.dumps(json.loads(f.read_text(encoding="utf-8")) | {"id": jid}), encoding="utf-8")
+    yield jid
+    web.delete(f"/api/jobs/{jid}")
 
 
 @pytest.fixture
@@ -249,7 +268,8 @@ def test_a_set_from_an_older_version_is_drawn_again_first(web, job, out, tmp_pat
 def test_the_review_from_the_page(web, job, fake):
     url, jid, d = fake.url + "/v1", job["id"], web.app_module.DATA / job["id"]
     ways = web.get(f"/api/jobs/{jid}/ai", headers=LOCAL).json()
-    assert [p["id"] for p in ways["providers"]] == list(providers.PROVIDERS) and ways["review"]["requests"] == [6, 12] and str(ROOT) in ways["review"]["commands"][0]["text"]
+    assert [p["id"] for p in ways["programs"] + ways["providers"]] == [*PROGRAMS, *(k for k in providers.PROVIDERS if k not in PROGRAMS)]
+    assert ways["review"]["requests"] == [6, 12] and ways["review"]["one"] == [4, 7] and str(ROOT) in ways["review"]["commands"][0]["text"]
     assert (ROOT / ".claude/skills/cad-drawings/SKILL.md").is_file() and "## Review for approval" in (ROOT / ".claude/skills/cad-drawings/SKILL.md").read_text(encoding="utf-8")
     r = post(web, "/api/ai/models", dict(provider="other", key="sk-wrong-key-1", base_url=url))
     assert r.status_code == 422 and "sk-wrong" not in r.text
@@ -289,6 +309,46 @@ def test_a_review_that_fails_or_stops_leaves_the_drawings(web, job, fake):
     assert post(web, f"/api/jobs/{jid}/review", dict(provider="other", model="model-z", base_url=url)).status_code == 202
     j = web.post(f"/api/jobs/{jid}/cancel").json()
     assert j["state"] == "done" and j["result"]["sheets"]
+
+
+# ---------------------------------------------------------------- with a plan
+@SCRIPTS
+def test_a_plan_that_runs_out_in_the_middle(web, another, monkeypatch):
+    """What is finished counts, and the rest is done later, without a key all the way."""
+    ask = lambda **b: post(web, f"/api/jobs/{another}/review", dict(provider="codex") | b)
+    assert ask(parts="P001,P099").status_code == 422
+    monkeypatch.setenv("FAKE_LIMIT", "P002")
+    assert ask().status_code == 202
+    j = wait(web, another, "done")
+    r = j["review"]
+    assert not j["error"] and r["left"] == ["P002"] and r["stopped"].startswith("You've hit your usage limit") and not r["problems"]
+    of = lambda r, pid: [(i["id"], i["text"], i["state"]) for i in r["items"] if i["part"] == pid]
+    first = of(r, "P001")
+    assert first and not of(r, "P002")
+    monkeypatch.delenv("FAKE_LIMIT")
+    assert ask(parts="P002").status_code == 202
+    j = wait(web, another, "done")
+    r = j["review"]
+    assert not j["error"] and r["left"] == [] and not r["stopped"] and r["by"] == "Codex" and r["usage"]["requests"] >= 5
+    assert of(r, "P001") == first and not of(r, "P002")   # the last check has removed the only one of this run. What was there before is not its business
+    assert "P002" in [q["part"] for q in r["questions"]] and [v["part"] for v in r["views"]] == ["P002"]
+    assert "back" in next(s for s in j["result"]["sheets"] if s["part"] == "P002")["views"]           # the new view is drawn, a tolerance is not
+    assert {i["state"] for i in r["items"]} == {"proposed"} and not any(s["tolerances"] for s in j["result"]["sheets"])
+
+
+@SCRIPTS
+def test_a_review_of_one_part_with_claude_code(web, another, monkeypatch):
+    ask = lambda **b: post(web, f"/api/jobs/{another}/review", dict(provider="claude-code", parts="P001") | b)
+    monkeypatch.setenv("FAKE_SIGNED_IN", "no")
+    KNOWN.clear()
+    r = ask()
+    assert r.status_code == 409 and "Type claude in a terminal" in r.json()["detail"] and web.get(f"/api/jobs/{another}").json()["state"] == "done"
+    monkeypatch.delenv("FAKE_SIGNED_IN")
+    KNOWN.clear()
+    assert ask(model="opus").status_code == 202
+    j = wait(web, another, "done")
+    r = j["review"]
+    assert not j["error"] and r["by"] == "Claude Code, opus" and r["left"] == [] and {i["part"] for i in r["items"]} <= {"", "P001"} and r["usage"]["requests"] == 4
 
 
 # --------------------------------------------------------------- the agents, and the command line

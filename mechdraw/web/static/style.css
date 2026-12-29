@@ -241,6 +241,7 @@ textarea { resize: vertical; }
 .verdict { padding: 11px 13px; border-radius: 5px; border: 1px solid; }
 .verdict b { display: block; font-weight: 400; font-size: 22px; line-height: 1.2; }
 .verdict span { font-size: 13.5px; }
+.verdict .btn { display: block; margin-top: 9px; }
 .verdict.ok { border-color: var(--ok-line); background: var(--ok-bg); } .verdict.ok b { color: var(--ok); }
 .verdict.bad { border-color: var(--bad-line); background: var(--bad-bg); } .verdict.bad b { color: var(--bad); }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; font-size: 14px; }
@@ -260,10 +261,11 @@ dt { color: var(--muted); } dd { margin: 0; }
 .ask .btn { align-self: flex-start; }
 .ask input[type=password] { width: 100%; background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 7px 9px; }
 .ask input[type=password]:focus { border-color: var(--ink); outline: 0; }
+.ask .seg label { flex: auto; } .ask .seg span { white-space: nowrap; }
 .ask .tick { display: flex; gap: 8px; align-items: flex-start; margin: 7px 0 0; line-height: 1.35; }
 .cmd { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 5px 10px; }
 .cmd .btn { padding: 3px 10px; font-size: 14px; }
-.cmd b { font-weight: 600; }
+.cmd b { font-weight: 600; } .cmd p { grid-column: 1 / -1; }
 .cmd pre { grid-column: 1 / -1; margin: 0; padding: 9px 11px; max-height: 104px; overflow: auto; background: var(--field); border: 1px solid var(--line); border-radius: 4px; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai details { border: 1px solid var(--line); border-radius: 5px; }
 .ai summary { padding: 9px 13px; font-size: 16px; justify-content: flex-start; gap: 10px; }

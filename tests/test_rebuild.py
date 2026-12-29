@@ -13,7 +13,7 @@ import solids
 from conftest import ROOT
 from fake_ai import KEY, Fake
 from readings import MM, READINGS, poly, step
-from test_review import LOCAL, job, post, web  # noqa: F401  (job and web are fixtures)
+from test_review import LOCAL, SCRIPTS, job, post, web  # noqa: F401  (job and web are fixtures)
 from test_web import wait
 
 from mechdraw import rebuild
@@ -335,6 +335,21 @@ def test_the_test_from_the_page_with_a_key(web, job, fake):
     ask()
     j = wait(web, jid, "done")
     assert j["error"] and j["result"]["sheets"]           # an answer that never comes leaves the drawings, and says why
+
+
+@SCRIPTS
+@pytest.mark.parametrize("who, by", [("claude-code", "Claude Code, claude-test-1"), ("codex", "Codex")])
+def test_the_test_from_the_page_with_a_plan(web, job, who, by, tmp_path, monkeypatch):
+    jid, f, log = job["id"], tmp_path / "readings.json", tmp_path / "log"
+    f.write_text(json.dumps({"90": full(MM["ANGLE BRACKET"], agrees=True), "": full(MM["CLAMP JAW"], agrees=True)}), encoding="utf-8")
+    monkeypatch.setenv("FAKE_READINGS", str(f))
+    monkeypatch.setenv("FAKE_LOG", str(log))
+    wait(web, jid, "done")
+    assert post(web, f"/api/jobs/{jid}/rebuild", dict(provider=who)).status_code == 202
+    j = wait(web, jid, "done")
+    assert not j["error"] and {p: (r["state"], r["by"]) for p, r in j["rebuild"].items()} == {"P001": ("passed", by), "P002": ("passed", by)}
+    asked = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert len(asked) == 4 and all(a["pictures"] >= 5 for a in asked) and not any(s in json.dumps(asked) for s in ("bracket_vise", jid, str(ROOT)))       # nothing that leads to the model
 
 
 def test_the_test_from_the_page_with_a_tool_of_ones_own(web, job, fake):

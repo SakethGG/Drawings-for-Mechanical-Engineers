@@ -87,8 +87,7 @@ export function createRebuild({ S, el, api, guard, follow, go, setBadge, service
   }
   /** After a drawing: test it before it is shown, when the person has asked for that. Returns whether a test has started. */
   async function after() {
-    const p = service.P;
-    if (!p.auto || !p.model || !S.job.testable || !sheets().some(s => state(s.part) !== 'passed')) return false;
+    if (!service.P.auto || !service.set() || !S.job.testable || !sheets().some(s => state(s.part) !== 'passed')) return false;
     P.again = null;
     await service.start('rebuild', { parts: sheets().filter(s => state(s.part) !== 'passed').map(s => s.part).join(',') });
     return true;
