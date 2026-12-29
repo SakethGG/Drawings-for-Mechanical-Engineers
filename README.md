@@ -11,9 +11,15 @@ a dimensioned sheet for every made part. As PDF, DXF and SVG, checked by a progr
 
 ## Start
 
-**Get the files:** on [the GitHub page](https://github.com/SakethGG/Drawings-for-Mechanical-Engineers) press **Code**, then **Download ZIP**, and
-unpack the file. Or run `git clone https://github.com/SakethGG/Drawings-for-Mechanical-Engineers.git`.
+**On a Mac with an Apple processor** (macOS 14 or later) the application is the easiest way. It needs neither Python nor a browser.
 
+1. Download the file that ends in `.dmg` from the [latest release](https://github.com/SakethGG/Drawings-for-Mechanical-Engineers/releases/latest).
+2. Open it and drag Mechdraw to Applications.
+3. Start it. macOS blocks the first start, because the application has no paid Apple certificate. Open System Settings,
+   *Privacy & Security*, and choose *Open Anyway*. More in [`docs/APP.md`](docs/APP.md).
+
+**On all other computers, or to work with the sources:** on [the GitHub page](https://github.com/SakethGG/Drawings-for-Mechanical-Engineers) press
+**Code**, then **Download ZIP**, and unpack the file. Or run `git clone https://github.com/SakethGG/Drawings-for-Mechanical-Engineers.git`.
 Then follow the steps for your computer. You need no Docker. The first start installs everything into this folder and takes a few
 minutes (internet connection, about 600 MB). After that it takes seconds.
 
@@ -31,9 +37,6 @@ it again.
 1. Install Python 3.13 with the [installer from python.org](https://www.python.org/ftp/python/3.13.17/python-3.13.17-macos11.pkg).
 2. Double-click `Start-Mac.command`. If macOS blocks it, open System Settings, *Privacy & Security*, and choose *Open Anyway*.
    The page opens in your browser. Keep the window open while you work.
-
-**Mac, as an application**: `python packaging/build_mac.py` makes `Mechdraw.app` and a disk image of it, with a window of its own
-and no need for Python or a browser. It runs on macOS 14 or later. See [`docs/APP.md`](docs/APP.md).
 
 **Linux**: run `python3 start.py` in this folder.
 

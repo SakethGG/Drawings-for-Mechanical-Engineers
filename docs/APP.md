@@ -4,13 +4,16 @@
 
 ## Install
 
-1. Open `Mechdraw-<version>-apple-silicon.dmg` and drag Mechdraw to Applications.
-2. Start it like any other application.
+1. Download `Mechdraw-<version>-apple-silicon.dmg` from the [latest release](https://github.com/SakethGG/Drawings-for-Mechanical-Engineers/releases/latest).
+2. Open it and drag Mechdraw to Applications.
+3. Start it like any other application.
 
-It needs macOS 14 or later and takes about 650 MB. The disk image is made for one kind of processor, which its name says.
+It needs a Mac with an Apple processor and macOS 14 or later, and takes about 650 MB. For an Intel Mac you can build it yourself, see below, or use the web page.
 
-**On a Mac other than the one that built it**, macOS first refuses to open Mechdraw, because it is not signed with an Apple developer certificate. Open System Settings, Privacy & Security, and
-press Open Anyway next to the message about Mechdraw. This is asked once. To avoid it, the application has to be signed and notarized with a paid Apple Developer account.
+**The first start is blocked by macOS**, because Mechdraw is not signed with an Apple developer certificate. Close the message, open System Settings, Privacy & Security, and
+press Open Anyway next to the line about Mechdraw. This is asked once. To avoid it, the application would have to be signed and notarized with a paid Apple Developer account.
+
+The licences of everything inside are in the folder Licences of the disk image, and [here](../packaging/licences/README.md).
 
 ## What is different from the web page
 
@@ -51,6 +54,7 @@ MECHDRAW_HOME=/tmp/mechdraw-test dist/Mechdraw.app/Contents/MacOS/Mechdraw --che
 | `mechdraw/desktop.py` | The window and the server in one process, the folder of the person, saving, quitting, `--check` |
 | `packaging/build_mac.py` | Puts Python, the packages and the sources together, signs them for this computer and makes the disk image |
 | `packaging/launcher.c` | The program that macOS starts. It runs Python in its own process, so that the Dock shows Mechdraw |
+| `packaging/licences/` | The licence texts that the packages do not carry themselves, and a list of what is under which licence |
 | `packaging/requirements.lock` | Exact versions with checksums. After a change of `requirements.txt`, run the command at the top of `packaging/requirements.txt` |
 | `packaging/icon.svg`, `icon-small.svg` | The icon, and a bolder one for 16 and 32 points. `icon.py` makes the Mac icon of them at every build |
 
@@ -58,5 +62,15 @@ To try the window without a build: `pip install -r packaging/requirements.txt`, 
 
 Rules for changes: nothing may write into the application while it runs, because that breaks its signature. Everything of the person goes to `home()` in `desktop.py`. The page may not rely on the
 window: everything has to work in a browser as well (`S.meta.app` in `app.js` says where it runs).
+
+## Publish a release
+
+1. Raise `__version__` in `mechdraw/__init__.py`, build, and run the test above with the application from the disk image.
+2. The build stops when a library has no licence text. When Open CASCADE (`cadquery-ocp-novtk`) or GEOS (`shapely`) has a new version, change
+   [`packaging/licences/README.md`](../packaging/licences/README.md) too.
+3. Put the sources that are named there into `Mechdraw-<version>-library-sources.zip`. The LGPL asks for them next to the download.
+4. Make a release on GitHub with the tag `v<version>`, and attach the disk image and the sources.
+
+## Windows
 
 There is no Windows application yet. On Windows, `Start-Windows.bat` opens the web page. `desktop.py` is written for both, but has only been tested on a Mac, and a Windows build needs a script of its own.
