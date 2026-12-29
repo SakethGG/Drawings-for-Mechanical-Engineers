@@ -8,11 +8,12 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from dataclasses import replace
 
 import numpy as np
 
-from .canvas import Arc, Line, Poly, Text, bounds, specks, supported
-from .standards import DIM_CLEAR, DIM_STEP_TIGHT, SCALES, SPECK, usable_scales
+from .canvas import Arc, Line, Poly, Text, bounds, specks, supported, within
+from .standards import DIM_CLEAR, DIM_STEP_TIGHT, SCALES, SPECK, THREAD_GAP, usable_scales
 from .tolerances import TOLERANCE, exact_size
 from .view import _crosses, _hits, rects_hit, segs_cross
 
@@ -116,6 +117,33 @@ def _unmarked(sh, b):
     return out
 
 
+def _in_one(p, q, near):
+    """Two lines in one line, or two arcs of one circle, with this much between them."""
+    if isinstance(p, Arc) or isinstance(q, Arc):
+        return isinstance(p, Arc) and isinstance(q, Arc) and math.hypot(p.cx - q.cx, p.cy - q.cy) < 0.3 and abs(p.r - q.r) < near
+    dx, dy = p.x2 - p.x1, p.y2 - p.y1
+    return max(abs(dx * (y - p.y1) - dy * (x - p.x1)) for x, y in ((q.x1, q.y1), (q.x2, q.y2))) < near * math.hypot(dx, dy)
+
+
+def _left_out(sh, v):
+    """How many axes, pitch circles and threads the detail v lacks, although its view shows them inside the circle that is enlarged."""
+    b, (x0, y0) = v["body"], v["origin"]
+    x, y, r = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, (b[2] - b[0]) / 2
+    of = lambda w, layer: [p for p in sh.prims if getattr(p, "layer", "") == layer and p.of.split("/")[0] == w["name"]]
+    for w in sh.views:
+        k, (x1, y1) = v["scale"] / w["scale"], w["origin"]
+        X, Y = lambda q: x0 + (q - x1) * k, lambda q: y0 + (q - y1) * k           # from the paper of the view to that of the detail
+        if w is v or not any(isinstance(p, Arc) and math.dist((X(p.cx), Y(p.cy), p.r * k), (x, y, r)) < 0.3 for p in of(w, "DIM")):
+            continue
+        large = lambda p: replace(p, cx=X(p.cx), cy=Y(p.cy), r=p.r * k) if isinstance(p, Arc) else replace(p, x1=X(p.x1), y1=Y(p.y1), x2=X(p.x2), y2=Y(p.y2))
+        n = 0
+        for layer, least, near in (("CENTER", 5.0, 0.3), ("THREAD", 1.0, 0.3 + THREAD_GAP * k)):         # an axis runs a few mm past the hole, whatever the scale
+            have = of(v, layer)
+            n += sum(not any(_in_one(piece, q, near) for q in have) for p in of(w, layer) for piece in within(large(p), x, y, r, least * k))
+        return n
+    return 0
+
+
 def check_sheet(sh, opts):
     out = []
 
@@ -198,6 +226,9 @@ def check_sheet(sh, opts):
             n = 0 if v["name"] == "iso" else len(_unmarked(sh, v["body"]))
             if n:
                 add("warning", "centre-marks", f"{plural(n, 'circle')} without a centre mark in {name}")
+            n = _left_out(sh, v) if v["name"].startswith("detail ") else 0
+            if n:
+                add("warning", "centre-marks", f"{name} leaves out {n} of the axes and threads that its view shows there")
     if sh.meta.get("kind") == "part":
         cut = (sh.meta.get("plan") or {}).get("sections") or {}
         for v in sh.views:

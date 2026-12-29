@@ -119,6 +119,24 @@ def shift(p, dx, dy):
     return replace(p, x=p.x + dx, y=p.y + dy)
 
 
+def within(p, x, y, r, least=1.0):
+    """The pieces of a line or an arc that lie inside a circle. Pieces shorter than `least` are left out."""
+    if isinstance(p, Line):
+        dx, dy, fx, fy = p.x2 - p.x1, p.y2 - p.y1, p.x1 - x, p.y1 - y
+        a, b = dx * dx + dy * dy, dx * fx + dy * fy
+        q = math.sqrt(max(b * b - a * (fx * fx + fy * fy - r * r), 0))
+        t0, t1 = (max((-b - q) / a, 0), min((-b + q) / a, 1)) if a else (0, 0)
+        return [replace(p, x1=p.x1 + t0 * dx, y1=p.y1 + t0 * dy, x2=p.x1 + t1 * dx, y2=p.y1 + t1 * dy)] if (t1 - t0) * math.sqrt(a) >= least else []
+    d = math.hypot(x - p.cx, y - p.cy)
+    if d + p.r <= r:
+        return [p]
+    if abs(p.r - r) >= d or d >= p.r + r:
+        return []
+    to, half = math.degrees(math.atan2(y - p.cy, x - p.cx)), math.degrees(math.acos((d * d + p.r * p.r - r * r) / (2 * d * p.r)))
+    runs = [(max(p.a0, to - half + k), min(p.a1, to + half + k)) for k in (-360, 0, 360)]
+    return [replace(p, a0=lo, a1=hi) for lo, hi in runs if math.radians(hi - lo) * p.r >= least]
+
+
 def specks(prims, limit, layer="VISIBLE"):
     """Stubs shorter than `limit` that end in the open. A short edge between two others is part of an outline and is not one."""
     ends = lambda p: ((p.x1, p.y1), (p.x2, p.y2)) if isinstance(p, Line) else tuple(

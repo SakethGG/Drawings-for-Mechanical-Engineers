@@ -5,10 +5,12 @@ import re
 import pytest
 import solids as S
 
-from mechdraw.canvas import Arc, Line
+from mechdraw.canvas import Arc, Line, within
 from mechdraw.features import analyse
-from mechdraw.part_sheet import Dims
+from mechdraw.part_sheet import Dims, PartSheet
 from mechdraw.qa import check_sheet
+from mechdraw.standards import Options
+from mechdraw.view import View
 
 
 @pytest.fixture(scope="module")
@@ -159,6 +161,41 @@ def test_a_shaft_shows_its_axis_in_every_view():
     assert not unmarked(sheet, opts)
     assert all(chains(sheet, v)[0] >= 1 for v in ("front", "top", "bottom", "back"))
     assert all(min(chains(sheet, v)[:2]) >= 1 for v in ("left", "right"))
+
+
+def test_a_detail_shows_the_axes_and_threads_of_its_view(monkeypatch):
+    """Drawn for its own scale: a cross runs 2 mm past the hole on any scale, and a thread has its true major diameter."""
+    block = S.cut(S.box(80, 40, 30), S.cyl(20, 30, (25, 20, 0)), S.cyl(5, 14, (60, 20, 16)))
+    plan = dict(front="+z", up="+y", section=dict(axis="y", at=20), details=[dict(view="front", at=[60, 20], radius=6), dict(view="top", at=[60, -24], radius=6.5)])
+    opts = Options.from_dict({"sheet": "A3", "parts": {"P001": {"plan": plan}}})
+    draw = lambda: PartSheet(S.part(block), opts, {5.0: "M6 X 1"}).build()
+    sheet = draw()
+    face, cut = (next(v for v in sheet.views if v["label"].startswith(f"DETAIL {q}")) for q in "EF")
+    of = lambda v, layer: [p for p in sheet.prims if p.of.split("/")[0] == v["name"] and getattr(p, "layer", "") == layer]
+    assert [p.r for p in of(face, "THREAD")] == pytest.approx([3 * face["scale"]])
+    assert [math.hypot(p.x2 - p.x1, p.y2 - p.y1) for p in of(face, "CENTER")] == pytest.approx([5 * face["scale"] + 4] * 2)
+    assert [isinstance(p, Arc) and p.a1 - p.a0 for p in of(face, "VISIBLE")] == [360]             # a whole circle stays one
+    walls = of(cut, "THREAD")
+    assert len(of(cut, "CENTER")) == 1 and len(walls) == 2 and abs(walls[0].x1 - walls[1].x1) == pytest.approx(6 * cut["scale"])
+    assert not unmarked(sheet, opts)
+    monkeypatch.setattr(View, "enlarge", lambda *a: None)                        # the checker sees it when they are missing
+    said = " ".join(unmarked(draw(), opts))
+    assert "without a centre mark in DETAIL E" in said and "DETAIL E leaves out 2" in said and "DETAIL F leaves out 3" in said
+
+
+@pytest.mark.parametrize("p", [Line(-10, 1, 10, 1), Line(0, 0, 3, 1), Line(6, -9, 6, 9), Line(4, 0, 9, 3), Arc(3, 0, 4), Arc(3, 0, 4, 100, 370), Arc(-3, 1, 4, 100, 370), Arc(0, 0, 2),
+                               Arc(0, 0, 9), Arc(20, 0, 3), Arc(0, 6, 7, 0, 90)], ids=str)
+def test_what_is_cut_off_at_a_circle(p):
+    def points(q, n=4000):
+        t = [(i + 0.5) / n for i in range(n)]
+        if isinstance(q, Line):
+            return [(q.x1 + k * (q.x2 - q.x1), q.y1 + k * (q.y2 - q.y1)) for k in t], math.hypot(q.x2 - q.x1, q.y2 - q.y1)
+        a = [math.radians(q.a0 + k * (q.a1 - q.a0)) for k in t]
+        return [(q.cx + q.r * math.cos(k), q.cy + q.r * math.sin(k)) for k in a], q.r * math.radians(q.a1 - q.a0)
+    P, L = points(p)
+    pieces = [points(q) for q in within(p, 0, 0, 5, 0.01)]
+    assert sum(k for _, k in pieces) == pytest.approx(L * sum(math.hypot(*q) < 5 for q in P) / len(P), abs=0.03)
+    assert all(math.hypot(*q) < 5 + 1e-6 for piece, _ in pieces for q in piece)
 
 
 def test_tiny_parts_are_enlarged_until_they_can_be_read():
@@ -521,7 +558,6 @@ def test_a_coating_needs_a_word_about_the_sizes():
 
 def test_the_surface_that_locates_the_part_is_the_datum():
     from mechdraw.part_sheet import PartPlan
-    from mechdraw.standards import Options
     ring = S.cut(S.cyl(60, 12), S.cyl(20, 12))                                      # a wheel: the rim is larger, the bore does the work
     alone, fitted = PartPlan(S.part(ring), Options()), PartPlan(S.part(ring), Options(), fits={20.0: (2, 240.0, "BEARING")})
     assert alone.describe()["axis_datum"] == 60 and fitted.describe()["round_datums"]["A"]["diameter"] == 20

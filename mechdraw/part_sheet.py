@@ -2279,6 +2279,7 @@ class PartSheet:
             src.detail_mark(q["c"], q["r"], L)
             V = View(f"detail {L}", clip_circle(src.proj, q["c"], q["r"]), ks, o, h, f"DETAIL {L}\nSCALE {scale_text(ks)}")
             V.prims.append(Arc(*V.P(q["c"]), q["r"] * ks, layer="DIM"))
+            V.enlarge(src, q["c"], q["r"])
             c, r = V.P(q["c"]), q["r"] * ks
             V.body = (c[0] - r, c[1] - r, c[0] + r, c[1] + r)
             if q["view"] in views:
