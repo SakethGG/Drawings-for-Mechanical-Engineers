@@ -211,7 +211,7 @@ def test_errors_are_plain_and_do_not_show_the_key(fake, kind, monkeypatch):
 
 
 def test_addresses_and_keys_belong_together(monkeypatch):
-    for url in ("http://example.com/v1", "ftp://example.com", "https://a:b@example.com", "example.com"):
+    for url in ("http://example.com/v1", "ftp://example.com", "https://a:b@example.com", "example.com", "http://[::1", "https://example.com:v1", "https://example..com", "https://exa\nmple.com", "https://example.com /v1"):
         with pytest.raises(providers.AIError):
             providers.connect("other", "m", "k", url)
     for p in ("claude", "openai", "gemini"):

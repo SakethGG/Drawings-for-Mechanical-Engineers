@@ -49,8 +49,13 @@ def NO_KEY(name):
 
 def check_url(url):
     """The address of a service. A key must not travel over an open line, so plain http is for this computer and the local network."""
-    u = urlsplit(url or "")
-    if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+    try:
+        u = urlsplit(url or "")
+        u.port, (u.hostname or "").encode("idna")        # like urlsplit, these raise a ValueError when the address is mistyped
+        good = u.scheme in ("http", "https") and u.hostname and not (u.username or u.password) and url.isprintable() and " " not in url
+    except ValueError:
+        good = False
+    if not good:
         raise AIError("The address of the service has to look like https://host/v1")
     if u.scheme == "http":
         try:
