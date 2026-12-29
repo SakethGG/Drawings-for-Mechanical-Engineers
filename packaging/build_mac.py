@@ -6,6 +6,7 @@ The application holds a complete Python of its own, the packages of requirements
 Mechdraw.app/Contents/MacOS/Mechdraw          the program, see launcher.c
                      Resources/python         Python with all packages
                      Resources/app            mechdraw, examples, docs and the skill
+                     Resources/licences       the licences of all of that, see packaging/licences
 Nothing writes into it when it runs. See docs/APP.md.
 """
 from __future__ import annotations
@@ -27,7 +28,12 @@ SPARE = ("lib/python3.13/test", "lib/python3.13/idlelib", "lib/python3.13/tkinte
          "lib/python3.13/lib-dynload/_tkinter*", "lib/python3.13/config-*", "lib/tcl*", "lib/tk*", "lib/itcl*", "lib/thread*", "lib/libtcl*", "lib/libpython*.tbd*",
          "lib/pkgconfig", "include", "share", "bin/idle*", "bin/pip*", "bin/pydoc*", "bin/python*-config", "lib/python3.13/site-packages/pip", "lib/python3.13/site-packages/pip-*",
          "lib/python3.13/site-packages/numba/tests", "lib/python3.13/site-packages/numba/cuda/tests", "lib/python3.13/site-packages/llvmlite/tests",
-         "lib/python3.13/site-packages/shapely/tests", "lib/python3.13/site-packages/numpy/*/tests", "lib/python3.13/site-packages/numpy/tests", "lib/python3.13/site-packages/bin")
+         "lib/python3.13/site-packages/shapely/tests", "lib/python3.13/site-packages/numpy/*/tests", "lib/python3.13/site-packages/numpy/tests", "lib/python3.13/site-packages/bin",
+         "lib/python3.13/site-packages/reportlab/fonts/DarkGarden*")
+# Packages that come without the text of their licence, and the libraries that OCP brings along besides Open CASCADE. What is new here needs its text in packaging/licences first
+BARE = {"cadquery_ocp_novtk", "cadquery_ocp_proxy", "proxy_tools", "pyobjc_core", "pyobjc_framework_security", "pyobjc_framework_uniformtypeidentifiers"}
+KERNEL = {"Iex", "IlmThread", "Imath", "Lerc", "OpenEXR", "OpenEXRCore", "c++", "deflate", "freeimage", "freetype", "jpeg", "jpegxr", "jxrglue", "lcms2", "lzma", "openjp2", "openjph",
+          "png16", "raw", "sharpyuv", "tiff", "webp", "webpmux", "z", "zstd"}
 START = '''"""Runs at every start of this Python: it must not write into the application, because that would break its signature."""
 import os
 import sys
@@ -62,6 +68,15 @@ def strip(to):
     for pattern in SPARE:
         for p in to.glob(pattern):
             shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
+
+
+def licences(site, to):
+    """Whoever gets the application gets the licence of everything in it."""
+    bare = {d.name.split("-")[0] for d in site.glob("*.dist-info") if not any(re.search("licen|copying", p.name, re.I) for p in d.rglob("*"))}
+    libs = {re.match(r"lib(.+?)\.[\d.]*dylib", p.name)[1] for p in (site / "OCP" / ".dylibs").glob("lib*.dylib") if not p.name.startswith("libTK")}
+    if new := sorted((bare - BARE) | (libs - KERNEL)):
+        sys.exit(f"No licence text for {', '.join(new)}. Add it to packaging/licences and to the lists in this file")
+    shutil.copytree(HERE / "licences", to)
 
 
 def binaries(top):
@@ -110,6 +125,7 @@ def build(out, work):
         else:
             shutil.copyfile(src, dst)
     site = res / "python" / "lib" / "python3.13" / "site-packages"
+    licences(site, res / "licences")
     (site / "mechdraw.pth").write_text("../../../../app\n", encoding="utf-8")
     (site / "sitecustomize.py").write_text(START, encoding="utf-8")
     for p in list(res.rglob("__pycache__")):
@@ -140,13 +156,14 @@ def build(out, work):
 
 
 def image(app, version, work):
-    """The disk image: the application and a link to the folder where it belongs."""
+    """The disk image: the application, a link to the folder where it belongs, and one to the licences."""
     to = app.parent / f"Mechdraw-{version}-{'apple-silicon' if os.uname().machine == 'arm64' else 'intel'}.dmg"
     top = work / "image"
     shutil.rmtree(top, ignore_errors=True)
     top.mkdir(parents=True)
     run("cp", "-Rc", app, top)                           # a clone: takes no room
     (top / "Applications").symlink_to("/Applications")
+    (top / "Licences").symlink_to("Mechdraw.app/Contents/Resources/licences")
     to.unlink(missing_ok=True)
     run("hdiutil", "create", "-volname", "Mechdraw", "-srcfolder", top, "-fs", "HFS+", "-format", "ULMO", to)
     shutil.rmtree(top)

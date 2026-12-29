@@ -1,4 +1,5 @@
 """Mechdraw as an application: what the page needs in a window of its own, and the parts of the application that work without one."""
+import ast
 import importlib
 import json
 import os
@@ -125,3 +126,12 @@ def test_the_lock_file_holds_every_package():
                 q = Requirement(line)
                 assert name(q.name) in lock, f"{q.name} is not in the lock file"
                 assert q.specifier.contains(lock[name(q.name)]), f"{q} does not allow {lock[name(q.name)]}"
+
+
+def test_the_licences_in_the_application_are_explained():
+    folder = ROOT / "packaging" / "licences"
+    page, build, lock = ((folder / f).read_text(encoding="utf-8") for f in ("README.md", "../build_mac.py", "../requirements.lock"))
+    assert set(re.findall(r"\]\(([^)/]+\.txt)\)", page)) == {p.name for p in folder.glob("*.txt")}
+    assert all(name in page for name in ast.literal_eval(re.search(r"^BARE = (\{.*\})", build, re.M)[1]))
+    kernel = re.search(r"^cadquery-ocp-novtk==(\d+\.\d+\.\d+)", lock, re.M)[1]
+    assert f"Open CASCADE {kernel}" in page and f"/V{kernel.replace('.', '_')}" in page                        # its source has to be the one that is built in
