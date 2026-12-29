@@ -3,7 +3,7 @@
 import { LOCAL, count } from './service.js';
 
 export function createRebuild({ S, el, api, guard, follow, go, setBadge, service, openReview }) {
-  const P = { again: null, open: {}, box: null, box_of: '' };          // again: the parts to test, when the form is open although there are results
+  const P = { again: null, open: {}, box: null, box_of: '', n: 0 };    // again: the parts to test, when the form is open although there are results. n: see option
   const root = () => document.querySelector('#rebuild');
   const sheets = () => S.job.result.sheets.filter(s => s.part);
   const names = { passed: 'Same part', failed: 'Differs', open: 'Cannot be built', old: 'Sheet has changed', none: 'Not tested' };
@@ -29,14 +29,31 @@ export function createRebuild({ S, el, api, guard, follow, go, setBadge, service
       el('button', { class: 'btn main', type: 'button', disabled: !done, onclick: compare }, 'Compare with the model'),
       done > 0 && button('link', 'Prepare the sheets anew and throw away what it has built', true)].filter(Boolean);
   }
+  const always = e => { service.P.auto = e.target.checked; service.remember(); };
+  const asks = n => ({ sends: 'Pictures of the detail sheets', requests: service.P.ways.rebuild.requests.map(v => v * n) });
   function intro() {
-    const n = P.again?.length || sheets().length, all = service.P.ways.rebuild.requests.map(v => Math.round(v * n / sheets().length));
-    const auto = el('label', { class: 'tick' }, el('input', { type: 'checkbox', checked: service.P.auto, onchange: e => { service.P.auto = e.target.checked; service.remember(); } }), 'Do this after every drawing, before the sheets are shown');
+    const n = P.again?.length || sheets().length;
+    const auto = el('label', { class: 'tick' }, el('input', { type: 'checkbox', checked: service.P.auto, onchange: always }), 'Do this after every drawing, before the sheets are shown');
     return service.form({ name: 'ai-mode-rebuild', title: P.again && n < sheets().length ? `Test ${count(n, 'sheet')} again` : 'Can the parts be made from these sheets?',
       about: ['An AI model gets a sheet and nothing else, and builds the part again. Every size it uses has to be printed on the sheet: the program refuses all others.', 'Then the program compares volume and shape with your model. If they differ, the sheet has a gap or can be misread.'],
-      key: { go: 'Start the test', begin: start, sends: 'Pictures of the detail sheets', requests: all, extra: [auto] }, tool: withTool,
+      key: { go: 'Start the test', begin: start, ...asks(n), extra: [auto] }, tool: withTool,
       back: S.job.rebuild && Object.keys(S.job.rebuild).length ? ['Back to the results', () => { P.again = null; draw(); }] : null });
   }
+
+  // ------------------------------------------------------------ before there are drawings
+  const on = document.querySelector('#agent-on'), box = document.querySelector('#agent-who');
+  /** The switch above "Generate drawings": shall an agent do this as soon as the set is drawn? The same choice as the tick in the form. n: how many detail sheets there will be. */
+  function option(n = P.n) {
+    const say = text => box.replaceChildren(el('p', { class: 'hint' }, text));
+    P.n = n;
+    on.disabled = !n;
+    on.checked = n > 0 && service.P.auto;
+    document.querySelector('#agent-why').textContent = n ? 'From the finished sheets alone, to show whether a size is missing. Without it, no AI is used.' : 'It needs detail sheets, and this set will have none.';
+    if (!on.checked || document.querySelector('#setup').hidden) return box.replaceChildren();
+    if (!service.ready()) { say('One moment'); return service.ways().then(() => option(), e => say(e.message)); }
+    box.replaceChildren(service.form({ name: 'ai-mode-option', about: service.P.mode === 'key' || service.who().p ? [] : ['Nobody can do this yet. The set is drawn all the same.'], key: asks(n) }));
+  }
+  on.addEventListener('change', async e => { always(e); await option(); if (on.checked) box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
 
   // ------------------------------------------------------------ results
   function part(s) {
@@ -85,12 +102,5 @@ export function createRebuild({ S, el, api, guard, follow, go, setBadge, service
     }
     box.scrollTop = top;
   }
-  /** After a drawing: test it before it is shown, when the person has asked for that. Returns whether a test has started. */
-  async function after() {
-    if (!service.P.auto || !service.set() || !S.job.testable || !sheets().some(s => state(s.part) !== 'passed')) return false;
-    P.again = null;
-    await service.start('rebuild', { parts: sheets().filter(s => state(s.part) !== 'passed').map(s => s.part).join(',') });
-    return true;
-  }
-  return { draw, state, kind, after, label: pid => names[state(pid)], volume, percent, reset() { P.open = {}; P.again = null; }, turned() { P.open = {}; } };
+  return { draw, option, state, kind, label: pid => names[state(pid)], volume, percent, reset() { P.open = {}; P.again = null; }, turned() { P.open = {}; } };
 }

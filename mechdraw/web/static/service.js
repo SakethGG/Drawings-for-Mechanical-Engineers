@@ -11,10 +11,12 @@ export function createService({ S, el, api, toast, guard, follow, redraw }) {
     provider: kept.provider || '', url: kept.url || '', models: [], model: kept.model || '', auto: !!kept.auto };
   const remember = () => { try { localStorage.setItem('mechdraw-ai', JSON.stringify({ mode: P.mode, who: P.who, provider: P.provider, url: P.url, model: P.model, auto: P.auto })); } catch {} };
 
+  const at = () => S.job.result && !S.job.outdated ? `jobs/${S.job.id}/ai` : 'ai';           // before a set is drawn: what holds for this computer
   async function ways(again) {
-    if (P.ways_of !== S.job.id || again) {
-      P.ways = await api(`jobs/${S.job.id}/ai${again ? '?check=true' : ''}`, { headers: LOCAL });
-      P.ways_of = S.job.id;
+    const from = at();
+    if (P.ways_of !== from || again) {
+      P.ways = await api(`${from}${again ? '?check=true' : ''}`, { headers: LOCAL });
+      P.ways_of = from;
       P.programs = P.ways.programs;
       if (!P.ways.providers.some(p => p.id === P.provider)) P.provider = (P.ways.providers.find(p => p.key) || P.ways.providers[0]).id;
     }
@@ -57,20 +59,30 @@ export function createService({ S, el, api, toast, guard, follow, redraw }) {
   function withPlan({ go, begin, sends, requests, extra = [] }) {
     const { p } = who(), [least, most] = requests;
     if (!p) return missing(recheck);
-    return [el('div', { class: 'field' }, el('label', { htmlFor: 'ai-who' }, 'Who does it'), picker('ai-who', redraw)), ...extra, el('button', { class: 'btn main', type: 'button', onclick: begin }, go),
+    return [el('div', { class: 'field' }, el('label', { htmlFor: 'ai-who' }, 'Who does it'), picker('ai-who', redraw)), ...extra, go && el('button', { class: 'btn main', type: 'button', onclick: begin }, go),
       el('p', { class: 'hint' }, `${p.name} runs on this computer, signed in by you. ${sends} go to ${p.maker}. This takes ${least} to ${most} requests, which ${charged(p)}.`)];
   }
 
   // ------------------------------------------------------------ with a key, or in a terminal
-  /** Starts a review or a rebuild with what was chosen. */
+  /** What was chosen, for the server. When no program can be used, it says why. */
+  function by() {
+    if (P.mode === 'key') return { ...where(), model: P.model };
+    const { p, model } = who();
+    if (p) use({ p, model });
+    return { provider: p?.id || P.who.split('|')[0] || P.programs[0].id, model };
+  }
+  /** Starts a review or a rebuild. */
   async function start(kind, more = {}) {
     await ways();
-    const { p, model } = who();
-    if (P.mode === 'plan' && !p) throw new Error('Neither Claude Code nor Codex can be used at the moment. Install one of them and sign in');
-    if (P.mode === 'plan') use({ p, model });
-    const by = P.mode === 'plan' ? { provider: p.id, model } : { ...where(), model: P.model };
-    S.job = await api(`jobs/${S.job.id}/${kind}`, json({ ...by, ...more }, LOCAL));
+    S.job = await api(`jobs/${S.job.id}/${kind}`, json({ ...by(), ...more }, LOCAL));
     await follow();
+  }
+  /** What a request that draws the whole set adds to its address, when the person wants an agent to build the parts again right after that. */
+  async function wish() {
+    if (!P.auto || !S.meta.at_home) return '';
+    await ways();
+    const { provider, model, base_url = '' } = by();
+    return `?${new URLSearchParams({ rebuild_by: provider, rebuild_model: model, rebuild_url: base_url })}`;
   }
   async function copy(text, button) {
     try { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; }
@@ -90,11 +102,12 @@ export function createService({ S, el, api, toast, guard, follow, redraw }) {
     const keyField = p.id !== 'ollama' && el('div', { class: 'field' }, el('label', { htmlFor: 'ai-key' }, 'API key ', p.keys && el('a', { href: p.keys, target: '_blank', rel: 'noopener noreferrer' }, 'Get one')), key,
       el('label', { class: 'tick' }, el('input', { type: 'checkbox', id: 'ai-remember' }), 'Remember it on this computer, in a file that only your user account can read'),
       ['saved', 'typed'].includes(p.key) && el('button', { class: 'link', type: 'button', onclick: guard(async () => { await api('ai/forget', json(where(), LOCAL)); P.ways_of = null; P.models = []; await ways(); redraw(); }) }, 'Forget this key'));
-    const models = P.models.length > 0 && el('div', { class: 'field' }, el('label', { htmlFor: 'ai-model' }, 'Model. It should be able to read pictures'),
-      el('select', { id: 'ai-model', onchange: e => { P.model = e.target.value; remember(); redraw(); } }, el('option', { value: '' }, 'Choose a model'), ...P.models.map(m => el('option', { value: m, selected: m === P.model }, m))));
+    const have = P.models.length ? P.models : P.model && (p.key || p.own_address) ? [P.model] : [];                          // the one from the last time can be used at once
+    const models = have.length > 0 && el('div', { class: 'field' }, el('label', { htmlFor: 'ai-model' }, 'Model. It should be able to read pictures'),
+      el('select', { id: 'ai-model', onchange: e => { P.model = e.target.value; remember(); redraw(); } }, el('option', { value: '' }, 'Choose a model'), ...have.map(m => el('option', { value: m, selected: m === P.model }, m))));
     const goes = p.id === 'ollama' ? 'Nothing leaves this computer.' : `${sends} go to ${p.id === 'other' ? 'the address above' : p.name}, which charges your account.`;
-    return [el('div', { class: 'field' }, el('label', { htmlFor: 'ai-provider' }, 'Service'), pick), url, keyField, models || el('button', { class: 'btn', type: 'submit' }, 'Connect'),
-      ...(P.models.length ? [...extra, el('button', { class: 'btn main', type: 'button', disabled: !P.model, onclick: begin }, go)] : []),
+    return [el('div', { class: 'field' }, el('label', { htmlFor: 'ai-provider' }, 'Service'), pick), url, keyField, models, !P.models.length && el('button', { class: 'btn', type: 'submit' }, have.length ? 'Show all models' : 'Connect'),
+      ...(have.length ? [...extra, go && el('button', { class: 'btn main', type: 'button', disabled: !P.model, onclick: begin }, go)] : []),
       el('p', { class: 'hint' }, `${goes} This takes ${least} to ${most} requests.`)].filter(Boolean);
   }
   /** Commands for a tool in a terminal, with a button to copy each. */
@@ -102,19 +115,18 @@ export function createService({ S, el, api, toast, guard, follow, redraw }) {
     const one = (name, text) => { const b = el('button', { class: 'btn quiet', type: 'button', onclick: () => copy(text, b) }, 'Copy'); return el('div', { class: 'cmd' }, el('b', {}, name), b, el('pre', { tabIndex: 0 }, text)); };
     return [el('p', {}, 'Paste one of these into a terminal, or into the terminal of VS Code:'), ...commands.map(c => one(c.name, c.text)), one('Any other agent', task)];
   }
-  /** The form around all ways. */
-  function form({ title, about, key, tool, back, name }) {
-    const tabs = el('div', { class: 'seg small', role: 'group', 'aria-label': 'How to pay for it' }, ...[['plan', 'Claude or ChatGPT plan'], ['key', 'API key'], ['tool', 'Terminal']].map(([v, t]) =>
-      el('label', {}, el('input', { type: 'radio', name, checked: P.mode === v, onchange: () => { P.mode = v; remember(); redraw(); } }), el('span', {}, t))));
-    return el('form', { class: 'ask', autocomplete: 'off', onsubmit: e => { e.preventDefault(); if (P.mode === 'key' && !P.models.length) connect(document.querySelector('#ai-key')?.value.trim() || '', !!document.querySelector('#ai-remember')?.checked); } },
-      el('h3', {}, title), ...about.map(t => el('p', {}, t)), tabs, ...(P.mode === 'plan' ? withPlan(key) : P.mode === 'key' ? withKey(key) : tool()), back && el('button', { class: 'link', type: 'button', onclick: back[1] }, back[0]));
+  /** The form around all ways. Without a tool there is no way through a terminal, and without key.go no button that starts: then it is only the choice, for later. */
+  function form({ title, about = [], key, tool, back, name }) {
+    const mode = P.mode === 'tool' && !tool ? 'plan' : P.mode;
+    const tabs = el('div', { class: 'seg small', role: 'group', 'aria-label': 'How to pay for it' }, ...[['plan', 'Claude or ChatGPT plan'], ['key', 'API key'], tool && ['tool', 'Terminal']].filter(Boolean).map(([v, t]) =>
+      el('label', {}, el('input', { type: 'radio', name, checked: mode === v, onchange: () => { P.mode = v; remember(); redraw(); } }), el('span', {}, t))));
+    return el('form', { class: 'ask', autocomplete: 'off', onsubmit: e => { e.preventDefault(); const at = id => e.target.querySelector(id); if (mode === 'key' && !P.models.length) connect(at('#ai-key')?.value.trim() || '', !!at('#ai-remember')?.checked); } },
+      title && el('h3', {}, title), ...about.map(t => el('p', {}, t)), tabs, ...(mode === 'plan' ? withPlan(key) : mode === 'key' ? withKey(key) : tool()), back && el('button', { class: 'link', type: 'button', onclick: back[1] }, back[0]));
   }
   // A set from an older version lacks data. Its own options draw it again.
-  const again = guard(async () => { S.job = await api(`jobs/${S.job.id}/draw`, json(S.job.options || {})); P.ways_of = null; await follow(); });
+  const again = guard(async () => { S.job = await api(`jobs/${S.job.id}/draw${await wish()}`, json(S.job.options || {}, LOCAL)); await follow(); });
   const old = what => el('div', { class: 'ask' }, el('h3', {}, 'Draw this set again first'),
     el('p', {}, `It was drawn by an older version of Mechdraw, which did not save what ${what} needs. Drawing it again keeps your options. The new sheets replace the old ones and can look different.`),
     el('button', { class: 'btn main', type: 'button', onclick: again }, 'Draw it again'));
-  /** Can a test start by itself after a drawing? */
-  const set = () => P.mode === 'plan' ? !P.programs.length || able().length > 0 : !!P.model;
-  return { P, ways, start, commands, form, old, remember, who, use, picker, missing, charged, set, ready: () => P.ways_of === S.job.id };
+  return { P, ways, start, wish, commands, form, old, remember, who, use, picker, missing, charged, ready: () => P.ways_of === at() };
 }

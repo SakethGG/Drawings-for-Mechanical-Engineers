@@ -26,7 +26,7 @@ export function createChat({ S, el, api, guard, follow, setBadge, news, service 
     return out;
   }
   const decide = guard(async (id, accept) => {
-    S.job = await api(at('/' + id), json({ accept }, LOCAL));
+    S.job = await api(at(`/${id}${accept ? await service.wish() : ''}`), json({ accept }, LOCAL));
     if (accept) return follow();
     await load();
   });

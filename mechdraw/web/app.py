@@ -25,7 +25,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -140,8 +140,8 @@ def kill(p):
 
 async def run(jid, kind, ai=None):
     """kind: read, draw or one of ON_A_SET. ai: the choices for a review or a rebuild, with the key. It goes to the child process only, by its environment.
-    For a single sheet it holds the part. card: the change from the chat that is carried out by this."""
-    d = DATA / jid
+    For a single sheet it holds the part. card: the change from the chat that is carried out by this. wish: who builds the parts again when the set is drawn."""
+    d, then = DATA / jid, None
     try:
         async with SLOTS:
             if not d.exists() or jid in CANCELLED:
@@ -187,7 +187,13 @@ async def run(jid, kind, ai=None):
             if good:
                 if (ai or {}).get("card"):
                     assistant.mark(d, ai["card"], "accepted")
-                save(d, state=after, progress=1, message="", error="")
+                then, why = await granted(d, (ai or {}).get("wish"))
+                if jid in CANCELLED:
+                    return
+                if then:
+                    save(d, state="queued", task="rebuild", progress=0, message="Waiting for a free slot", error="")
+                else:
+                    save(d, state=after, progress=1, message="", error=why, **(dict(task="rebuild") if why else {}))
             else:
                 save(d, state="failed", error=err or "The geometry kernel could not process this file. See log.txt in the job folder.")
     except Exception as e:                               # never leave a job spinning
@@ -195,9 +201,12 @@ async def run(jid, kind, ai=None):
             save(d, state="failed", error=f"{type(e).__name__}: {e}")
     finally:
         RUNNING.pop(jid, None)
+        stopped = jid in CANCELLED
         CANCELLED.discard(jid)
         if not (d / "job.json").exists():                # deleted while it ran: Windows keeps files that are in use
             remove(d)
+        elif then and not stopped:
+            start(jid, "rebuild", then)
 
 
 def readers_of(jid):
@@ -263,24 +272,29 @@ async def headers(request: Request, call_next):
     return r
 
 
+def at_home(request):
+    """Is this the computer that runs the server? Other computers have another address, and a trick with DNS shows in the host name."""
+    here = ("127.0.0.1", "::1", "localhost")
+    return bool(request.client) and request.client.host in here and request.url.hostname in here
+
+
 def local(request: Request):
     """A key or a plan costs money, and paths and the list of drawings are private. So this answers only to the page itself, on the computer that runs the server:
-    other computers have another address, other web pages cannot send this header, and a trick with DNS shows in the host name."""
-    here = ("127.0.0.1", "::1", "localhost")
-    if not request.client or request.client.host not in here or request.url.hostname not in here or request.headers.get("x-mechdraw") != "1":
+    other web pages cannot send this header."""
+    if not at_home(request) or request.headers.get("x-mechdraw") != "1":
         raise HTTPException(403, "This is only possible on the computer that runs Mechdraw, at http://127.0.0.1 or http://localhost")
 
 
 # ---------------------------------------------------------------------- API
 @app.get("/api/meta")
-def meta():
-    """Everything the form needs, so the choices live in standards.py only."""
+def meta(request: Request):
+    """Everything the form needs, so the choices live in standards.py only. at_home: whether the page may offer what `local` allows."""
     return dict(version=__version__, sheets={k: SHEETS[k] for k in ISO_SERIES + ANSI_SERIES}, iso=ISO_SERIES, ansi=ANSI_SERIES,
                 scales=[scale_text(s) for s in SCALES], defaults=Options().to_dict(), max_mb=MAX_BYTES // (1024 * 1024),
                 materials=["ALUMINIUM 6061-T6", "ALUMINIUM 7075-T6", "STEEL S235", "STEEL S355", "STEEL C45 (1045)", "STEEL 42CRMO4 (4140)",
                            "STAINLESS STEEL 304", "STAINLESS STEEL 316", "CAST IRON EN-GJL-250", "BRASS", "BRONZE", "COPPER",
                            "TITANIUM TI-6AL-4V", "ABS", "PLA", "PETG", "NYLON PA12", "POM (DELRIN)", "PEEK", "POLYCARBONATE", "RUBBER"],
-                weighed=sorted(DENSITY), keep_hours=KEEP_HOURS if math.isfinite(KEEP_HOURS) else None, app=bool(WINDOW),
+                weighed=sorted(DENSITY), keep_hours=KEEP_HOURS if math.isfinite(KEEP_HOURS) else None, app=bool(WINDOW), at_home=at_home(request),
                 examples=[dict(id=k, name=n) for k, (n, p) in EXAMPLES.items() if p.exists()])
 
 
@@ -370,8 +384,18 @@ def model(jid: str):
     return FileResponse(f, media_type="application/json", headers={"Content-Encoding": "gzip", "Cache-Control": "private, max-age=86400"})
 
 
+def wished(request: Request, rebuild_by: str = Query("", max_length=40), rebuild_model: str = Query("", max_length=200), rebuild_url: str = Query("", max_length=300)):
+    """What shall follow as soon as a set is drawn. ?rebuild_by=codex: that program, or a service with a key, builds the parts again from the new sheets."""
+    if not rebuild_by:
+        return None
+    local(request)
+    if rebuild_by not in PROVIDERS:
+        raise HTTPException(422, "Choose a provider")
+    return dict(provider=rebuild_by, model=rebuild_model.strip(), base_url=rebuild_url.strip())
+
+
 @app.post("/api/jobs/{jid}/draw", status_code=202)
-async def draw(jid: str, request: Request):
+async def draw(jid: str, request: Request, wish: dict | None = Depends(wished)):
     d = folder(jid)
     if jid in RUNNING:
         raise HTTPException(409, "This job is still running")
@@ -384,13 +408,13 @@ async def draw(jid: str, request: Request):
         opts = Options.from_dict(json.loads(raw or b"{}"))
     except (ValueError, TypeError) as e:
         raise HTTPException(422, str(e))
-    return redraw(jid, d, opts.to_dict())
+    return redraw(jid, d, opts.to_dict(), wish)
 
 
-def redraw(jid, d, options, card=""):
+def redraw(jid, d, options, wish=None, card=""):
     (d / "options.json").write_text(json.dumps(options, indent=2), encoding="utf-8")
     save(d, state="queued", task="draw", progress=0, message="Waiting for a free slot", error="")
-    start(jid, "draw", dict(card=card))
+    start(jid, "draw", dict(card=card, wish=wish))
     return JSONResponse(status(jid), 202)
 
 
@@ -547,20 +571,27 @@ def finished(jid):
     return d
 
 
+@app.get("/api/ai", dependencies=[Depends(local)])
+def ai_here(check: bool = False):
+    """Who can do AI work on this computer: a program that is signed in with a plan of the person, or a service with a key.
+    rebuild: the fewest and most questions for one sheet. check: look again whether the programs are installed and signed in."""
+    from ..ai import rebuilder
+    have = keys.known()
+    return dict(programs=programs.known(check), providers=[dict(id=k, name=p["name"], keys=p["keys"], model=p["model"], base_url=p["base_url"], own_address=k in OWN_ADDRESS, key=have.get(k, ""))
+                                                           for k, p in PROVIDERS.items() if k not in PROGRAMS], rebuild=dict(requests=rebuilder.QUESTIONS))
+
+
 @app.get("/api/jobs/{jid}/ai", dependencies=[Depends(local)])
 def ai_ways(jid: str, check: bool = False):
-    """The ways to a review or a rebuild: a program that is signed in with a plan of the person, a service with a key, or a tool of their own in a terminal.
-    check: look again whether the programs are installed and signed in."""
-    from ..ai import agents, rebuilder
+    """The same for a set that is drawn, with what a review of it takes: the number of questions, or the text for a tool of their own in a terminal."""
+    from ..ai import agents
     d = folder(jid)
-    man, have = drawn(d), keys.known()
+    man = drawn(d)
     at = lambda name: (d / name).relative_to(WORK).as_posix() if d.is_relative_to(WORK) else (d / name).as_posix()
     task = (f"Review a set of drawings with the skill in .claude/skills/cad-drawings/SKILL.md, section Review for approval. The drawings are in {at('out')}, the model is "
             f"{at('input.step')} and the options are {at('options.json')}. Work out which views, which tolerances and which decisions of a person each part needs, and file "
             f"everything with mechdraw suggest {at('out')} FILE. Do not draw into {at('out')} and do not approve anything. I decide on the web page.")
-    return dict(programs=programs.known(check), providers=[dict(id=k, name=p["name"], keys=p["keys"], model=p["model"], base_url=p["base_url"], own_address=k in OWN_ADDRESS, key=have.get(k, ""))
-                                                           for k, p in PROVIDERS.items() if k not in PROGRAMS],
-                review=dict(requests=agents.requests_needed(man), one=agents.requests_needed(man, 1), **typed(WORK, task)), rebuild=dict(requests=rebuilder.requests_needed(man)))
+    return ai_here(check) | dict(review=dict(requests=agents.requests_needed(man), one=agents.requests_needed(man, 1), **typed(WORK, task)))
 
 
 def typed(where, task):
@@ -616,6 +647,12 @@ def testable(d):
     return have
 
 
+def unproven(d):
+    """The parts whose sheet has not given the same part yet. A sheet that has not changed since keeps its result."""
+    got = rebuild.load(d / "out")
+    return [s["part"] for s in rebuild.manifest(d / "out")["sheets"] if s.get("part") and not (got.get(s["part"], {}).get("valid") and got[s["part"]]["state"] == "passed")]
+
+
 @app.post("/api/jobs/{jid}/readers", dependencies=[Depends(local)])
 async def readers(jid: str, again: bool = False, parts: str = ""):
     """Puts the sheets where an AI tool of the person's own can read them, and nothing else. What it has written stays, unless the sheet has changed.
@@ -654,18 +691,34 @@ async def compare(jid: str):
     return JSONResponse(status(jid), 202)
 
 
-async def ask(jid, d, kind, b, have):
-    """Starts a review or a rebuild of the parts that are named, out of those that have a detail sheet."""
-    b["parts"] = [p for p in b["parts"].split(",") if p]
+async def asked(b, have):
+    """Checks who shall do it and which parts, out of those that have a detail sheet. Returns that with the key."""
     if set(b["parts"]) - set(have):
         raise HTTPException(422, "There is no such detail sheet")
     if not b["model"] and b["provider"] not in PROGRAMS:
         raise HTTPException(422, "Choose a model")
-    b["key"] = "" if b["provider"] in PROGRAMS else keys.find(b["provider"], b["base_url"])[0]
+    key = "" if b["provider"] in PROGRAMS else keys.find(b["provider"], b["base_url"])[0]
     try:
-        await run_in_threadpool(connect, b["provider"], b["model"], b["key"], b["base_url"])
+        await run_in_threadpool(connect, b["provider"], b["model"], key, b["base_url"])
     except AIError as e:
         raise HTTPException(409 if b["provider"] in PROGRAMS else 422, str(e))
+    return b | dict(key=key)
+
+
+async def granted(d, wish):
+    """What a wish comes to when the set is drawn: who builds which parts again, or why nobody can. The drawings are there all the same.
+    Nothing is left to do when each sheet has given the same part before."""
+    try:
+        left = unproven(d) if wish else []
+        return (await asked(wish | dict(parts=left), left) if left else None), ""
+    except Exception as e:                               # whatever it is, the drawings are good
+        why = e.detail if isinstance(e, HTTPException) else f"{type(e).__name__}: {e}"
+        return None, f"The set is drawn, but nobody has rebuilt the parts from it. {why}"
+
+
+async def ask(jid, d, kind, b, have):
+    """Starts a review or a rebuild of the parts that are named."""
+    b = await asked(b | dict(parts=[p for p in b["parts"].split(",") if p]), have)
     if jid in RUNNING:
         raise HTTPException(409, "This job is still running")
     if jid in assistant.WORKING:                         # both would file suggestions into this set
@@ -690,7 +743,7 @@ async def decide(jid: str, request: Request):
 
 
 @app.post("/api/jobs/{jid}/apply", status_code=202)
-async def apply(jid: str):
+async def apply(jid: str, wish: dict | None = Depends(wished)):
     """Draws the set again with everything that has been accepted."""
     d = finished(jid)
     f = d / "options.json"
@@ -698,7 +751,7 @@ async def apply(jid: str):
         options = approval.apply(approval.load(d / "out"), json.loads(f.read_text(encoding="utf-8")))
     except ValueError as e:
         raise HTTPException(422, str(e))
-    return redraw(jid, d, options)
+    return redraw(jid, d, options, wish)
 
 
 # ------------------------------------------------ the chat with Claude or Codex
@@ -758,7 +811,7 @@ def forget_chat(jid: str):
 
 
 @app.post("/api/jobs/{jid}/chat/{cid}", status_code=202, dependencies=[Depends(local)])
-async def decide_change(jid: str, cid: str, request: Request):
+async def decide_change(jid: str, cid: str, request: Request, wish: dict | None = Depends(wished)):
     """What the person says about a proposed change: {"accept": true}. Accepted, it is drawn at once."""
     try:
         yes = json.loads((await request.body())[:100])["accept"]
@@ -780,7 +833,7 @@ async def decide_change(jid: str, cid: str, request: Request):
     assistant.mark(d, cid, "drawing")
     if c["part"] and edit.editable(d / "out"):
         return redraw_sheet(jid, d, options, c["part"], cid)
-    return redraw(jid, d, options, cid)
+    return redraw(jid, d, options, wish, cid)
 
 
 @app.get("/api/jobs/{jid}/chat/{cid}.png")

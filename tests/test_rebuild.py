@@ -1,4 +1,5 @@
 """The rebuild check: a part is built again from what is printed on its sheet, and compared with the model."""
+import asyncio
 import copy
 import dataclasses
 import json
@@ -7,18 +8,22 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
+from urllib.parse import urlencode
 
 import pytest
 import solids
 from conftest import ROOT
 from fake_ai import KEY, Fake
 from readings import MM, READINGS, poly, step
-from test_review import LOCAL, SCRIPTS, job, post, web  # noqa: F401  (job and web are fixtures)
+from test_review import LOCAL, SCRIPTS, another, job, post, web  # noqa: F401  (another, job and web are fixtures)
 from test_web import wait
 
 from mechdraw import rebuild
 from mechdraw.ai import providers
 from mechdraw.ai.agents import Review
+from mechdraw.ai.programs import KNOWN
 from mechdraw.ai.rebuilder import CORRECTIONS, READINGS as TWICE, Rebuild
 
 FILES = {"bearing": "bearing_unit.step", "bracket": "bracket_vise.step"}
@@ -315,7 +320,7 @@ def test_the_view_planner_hears_what_went_wrong(out, fake, tmp_path):
 def test_the_test_from_the_page_with_a_key(web, job, fake):
     url, jid = fake.url + "/v1", job["id"]
     assert job["testable"] and job["rebuild"] == {} and "words" not in job["result"]["sheets"][-1] and "readers" not in job
-    assert web.get(f"/api/jobs/{jid}/ai", headers=LOCAL).json()["rebuild"]["requests"] == [4, 20]
+    assert web.get(f"/api/jobs/{jid}/ai", headers=LOCAL).json()["rebuild"]["requests"] == [2, 10]                         # for one sheet
     reader(fake, lambda title, n: full(MM[title], agrees=n >= 2))
     ask = lambda **b: post(web, f"/api/jobs/{jid}/rebuild", dict(provider="other", model="model-a", base_url=url) | b)
     assert ask(parts="P001,P099").status_code == 422 and ask(model="").status_code == 422
@@ -337,19 +342,91 @@ def test_the_test_from_the_page_with_a_key(web, job, fake):
     assert j["error"] and j["result"]["sheets"]           # an answer that never comes leaves the drawings, and says why
 
 
-@SCRIPTS
-@pytest.mark.parametrize("who, by", [("claude-code", "Claude Code, claude-test-1"), ("codex", "Codex")])
-def test_the_test_from_the_page_with_a_plan(web, job, who, by, tmp_path, monkeypatch):
-    jid, f, log = job["id"], tmp_path / "readings.json", tmp_path / "log"
+@pytest.fixture
+def asked(tmp_path, monkeypatch):
+    """Claude Code and Codex read both sheets correctly. A function that lists the questions they have had."""
+    f, log = tmp_path / "readings.json", tmp_path / "log"
     f.write_text(json.dumps({"90": full(MM["ANGLE BRACKET"], agrees=True), "": full(MM["CLAMP JAW"], agrees=True)}), encoding="utf-8")
     monkeypatch.setenv("FAKE_READINGS", str(f))
     monkeypatch.setenv("FAKE_LOG", str(log))
+    return lambda: [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.is_file() else []
+
+
+@SCRIPTS
+@pytest.mark.parametrize("who, by", [("claude-code", "Claude Code, claude-test-1"), ("codex", "Codex")])
+def test_the_test_from_the_page_with_a_plan(web, job, who, by, asked):
+    jid = job["id"]
     wait(web, jid, "done")
     assert post(web, f"/api/jobs/{jid}/rebuild", dict(provider=who)).status_code == 202
     j = wait(web, jid, "done")
     assert not j["error"] and {p: (r["state"], r["by"]) for p, r in j["rebuild"].items()} == {"P001": ("passed", by), "P002": ("passed", by)}
-    asked = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    assert len(asked) == 4 and all(a["pictures"] >= 5 for a in asked) and not any(s in json.dumps(asked) for s in ("bracket_vise", jid, str(ROOT)))       # nothing that leads to the model
+    assert len(asked()) == 4 and all(a["pictures"] >= 5 for a in asked()) and not any(s in json.dumps(asked()) for s in ("bracket_vise", jid, str(ROOT)))       # nothing that leads to the model
+
+
+DETAILS = dict(assembly_sheet=False, exploded_sheet=False)
+
+
+@SCRIPTS
+def test_the_test_follows_the_drawing(web, another, asked):
+    """The switch above the button that draws. The server goes on by itself, so nobody has to keep the page open."""
+    draw = lambda wish="", headers=LOCAL, **parts: web.post(f"/api/jobs/{another}/draw{wish}", headers=headers, json=DETAILS | dict(parts=parts)).status_code
+    assert draw("?rebuild_by=codex", {}) == 403 and draw("?rebuild_by=nobody") == 422 and web.get(f"/api/jobs/{another}").json()["state"] == "done"         # refused before anything is drawn
+    assert draw() == 202
+    j = wait(web, another, "done")
+    assert j["task"] == "draw" and j["rebuild"] == {} and not asked()                                                                # switched off: no AI
+    assert draw("?rebuild_by=codex&rebuild_model=gpt-a") == 202
+    j = wait(web, another, "done")
+    assert j["task"] == "rebuild" and not j["error"] and {p: r["state"] for p, r in j["rebuild"].items()} == {"P001": "passed", "P002": "passed"} and [a["model"] for a in asked()] == ["gpt-a"] * 4
+    draw("?rebuild_by=codex")
+    j = wait(web, another, "done")
+    assert j["task"] == "draw" and len(asked()) == 4 and all(r["valid"] for r in j["rebuild"].values())                              # the same sheets again: nothing to find out
+    draw("?rebuild_by=codex", P001=dict(material="BRASS"))
+    j = wait(web, another, "done")
+    assert j["task"] == "rebuild" and len(asked()) == 6 and all(r["valid"] and r["state"] == "passed" for r in j["rebuild"].values())    # only the sheet that has changed
+
+
+@SCRIPTS
+def test_the_drawings_are_there_when_nobody_can_test_them(web, another, monkeypatch):
+    monkeypatch.setenv("FAKE_SIGNED_IN", "no")
+    KNOWN.clear()
+    for who, why in (("claude-code", "Claude Code is not signed in. Type claude in a terminal"), ("openai", "Choose a model")):
+        assert web.post(f"/api/jobs/{another}/draw?rebuild_by={who}", headers=LOCAL, json=DETAILS).status_code == 202
+        j = wait(web, another, "done")
+        assert j["result"]["sheets"] and j["task"] == "rebuild" and j["rebuild"] == {} and j["error"].startswith("The set is drawn, but nobody has rebuilt the parts from it. " + why)
+    KNOWN.clear()
+    monkeypatch.setattr(web.app_module, "connect", lambda *a: 1 / 0)                                         # and when something breaks that nobody has thought of
+    then, why = asyncio.run(web.app_module.granted(web.app_module.DATA / another, dict(provider="other", model="model-a", base_url="")))
+    assert then is None and why == "The set is drawn, but nobody has rebuilt the parts from it. ZeroDivisionError: division by zero"
+
+
+def test_stop_ends_what_follows_the_drawing_too(web, another, fake, monkeypatch):
+    app, url, job, go, here = web.app_module, fake.url + "/v1", f"/api/jobs/{another}", threading.Event(), threading.Event()
+    reader(fake, lambda title, n: full(MM[title]) if go.wait(60) else "")
+    assert post(web, "/api/ai/models", dict(provider="other", key=KEY, base_url=url)).status_code == 200
+    draw = lambda: web.post(f"{job}/draw?{urlencode(dict(rebuild_by='other', rebuild_model='model-a', rebuild_url=url))}", headers=LOCAL, json=DETAILS).status_code
+
+    async def slow(b, have):
+        here.set()
+        while another not in app.CANCELLED:
+            await asyncio.sleep(0.02)
+        return await asked(b, have)
+    asked = app.asked
+    with monkeypatch.context() as m:
+        m.setattr(app, "asked", slow)
+        for moment in (lambda: wait(web, another, "drawing"), lambda: here.wait(60)):                         # while it is drawn, and while the server finds out who can do the test
+            assert draw() == 202 and moment()
+            assert web.post(f"{job}/cancel").json()["state"] == "ready"
+            while another in app.RUNNING:
+                time.sleep(0.05)
+            assert web.get(job).json()["state"] == "ready" and not fake.calls
+    assert draw() == 202
+    wait(web, another, "rebuilding")
+    while not fake.calls:
+        time.sleep(0.05)
+    assert not [f for f in (app.DATA / another).rglob("*") if f.is_file() and KEY.encode() in f.read_bytes()]
+    j = web.post(f"{job}/cancel").json()
+    go.set()
+    assert j["state"] == "done" and j["error"] == "Cancelled" and j["result"]["sheets"] and j["rebuild"] == {}
 
 
 def test_the_test_from_the_page_with_a_tool_of_ones_own(web, job, fake):

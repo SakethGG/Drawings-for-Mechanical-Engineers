@@ -228,8 +228,10 @@ def post(web, path, body, **kw):
 
 
 def test_a_key_can_only_be_used_at_home(web, job, fake):
-    asks = [("post", "/api/ai/models"), ("post", "/api/ai/forget"), ("post", f"/api/jobs/{job['id']}/review"), ("get", f"/api/jobs/{job['id']}/ai")]
+    asks = [("get", "/api/ai"), ("post", "/api/ai/models"), ("post", "/api/ai/forget"), ("post", f"/api/jobs/{job['id']}/review"), ("get", f"/api/jobs/{job['id']}/ai")]
     away = TestClient(web.app, base_url=HERE, client=("192.168.1.9", 50000))
+    at_home = lambda c, **h: c.get("/api/meta", headers=h).json()["at_home"]
+    assert at_home(web) and not at_home(web, Host="evil.example") and not at_home(away)                 # elsewhere the page does not offer it
     for how, path in asks:
         assert getattr(web, how)(path).status_code == 403                                             # another web page cannot send the header
         assert getattr(web, how)(path, headers=LOCAL | {"Host": "evil.example"}).status_code == 403   # a name that points here
@@ -269,6 +271,7 @@ def test_the_review_from_the_page(web, job, fake):
     url, jid, d = fake.url + "/v1", job["id"], web.app_module.DATA / job["id"]
     ways = web.get(f"/api/jobs/{jid}/ai", headers=LOCAL).json()
     assert [p["id"] for p in ways["programs"] + ways["providers"]] == [*PROGRAMS, *(k for k in providers.PROVIDERS if k not in PROGRAMS)]
+    assert web.get("/api/ai", headers=LOCAL).json() == {k: v for k, v in ways.items() if k != "review"}                # known before anything is drawn
     assert ways["review"]["requests"] == [6, 12] and ways["review"]["one"] == [4, 7] and str(ROOT) in ways["review"]["commands"][0]["text"]
     assert (ROOT / ".claude/skills/cad-drawings/SKILL.md").is_file() and "## Review for approval" in (ROOT / ".claude/skills/cad-drawings/SKILL.md").read_text(encoding="utf-8")
     r = post(web, "/api/ai/models", dict(provider="other", key="sk-wrong-key-1", base_url=url))
@@ -298,6 +301,15 @@ def test_the_review_from_the_page(web, job, fake):
     assert [t["text"] for s in j["result"]["sheets"] for t in s["tolerances"]] == ["│⌖│Ø0.2│A│"]
     assert "back" not in next(s for s in j["result"]["sheets"] if s["part"] == "P002")["views"]
     assert post(web, "/api/ai/forget", dict(provider="other", base_url=url)).status_code == 204 and not keys.file().exists()
+
+
+def test_a_wish_for_the_rebuild_test_goes_with_every_drawing_of_the_set(web, another, monkeypatch):
+    got = []
+    monkeypatch.setattr(web.app_module, "start", lambda jid, kind, ai=None: got.append((kind, ai["wish"])))
+    for path in ("draw", "apply"):
+        ask = lambda **kw: web.post(f"/api/jobs/{another}/{path}?rebuild_by=codex&rebuild_model=gpt-a", json={}, **kw).status_code
+        assert ask() == 403 and ask(headers=LOCAL) == 202
+    assert got == [("draw", dict(provider="codex", model="gpt-a", base_url=""))] * 2
 
 
 def test_a_review_that_fails_or_stops_leaves_the_drawings(web, job, fake):

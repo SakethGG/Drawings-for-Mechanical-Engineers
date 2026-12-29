@@ -21,6 +21,7 @@ from .providers import AIError
 
 READINGS = 2                                             # readings of one sheet that start from nothing
 CORRECTIONS = 4                                          # answers in one reading after the first
+QUESTIONS = 2, READINGS * (1 + CORRECTIONS)               # fewest and most for one sheet
 AXIS = one("", "x", "y", "z")
 STEP = obj(what=TEXT, op=one("add", "cut", "keep", "round", "bevel"), shape=one("", "extrude", "revolve", "hole"), axis=AXIS, **{"from": TEXT}, to=TEXT,
            profile=arr(obj(kind=one("polygon", "circle", "hull"), points=arr(obj(a=TEXT, b=TEXT, r=TEXT)), d=TEXT)), at=arr(obj(a=TEXT, b=TEXT)),
@@ -118,9 +119,3 @@ class Rebuild:
             return self.results, {self.rows[p]["number"]: e for p, e in problems.items()}
         finally:
             shutil.rmtree(self.scratch, ignore_errors=True)
-
-
-def requests_needed(man):
-    """Fewest and most questions that a run asks."""
-    n = sum(bool(s.get("part")) for s in man["sheets"])
-    return 2 * n, READINGS * (1 + CORRECTIONS) * n

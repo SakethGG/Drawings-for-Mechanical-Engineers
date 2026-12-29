@@ -1,6 +1,6 @@
 // The AI review: how to start it, and the list where a person accepts, changes or rejects what it suggests.
 // Everything that comes from a model or a CAD file is set as text, never as HTML.
-import { count, json } from './service.js';
+import { LOCAL, count, json } from './service.js';
 
 export function createReview({ S, el, api, guard, follow, go, setBadge, service }) {
   const P = { note: '', again: false, parts: null, open: {}, edit: null };                  // parts: the ones to review, or null for all
@@ -34,7 +34,7 @@ export function createReview({ S, el, api, guard, follow, go, setBadge, service 
     P.edit = null;
     draw();
   });
-  const print = guard(async () => { S.job = await api(`jobs/${S.job.id}/apply`, { method: 'POST' }); await follow(); });
+  const print = guard(async () => { S.job = await api(`jobs/${S.job.id}/apply${await service.wish()}`, { method: 'POST', headers: LOCAL }); await follow(); });
   const choose = (i, state, text) => el('button', { type: 'button', class: 'pick ' + state, 'aria-pressed': String(i.state === state), onclick: () => decide({ [i.id]: { state: i.state === state ? 'proposed' : state } }) }, text);
 
   function tolerance(i) {

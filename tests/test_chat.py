@@ -205,6 +205,13 @@ def test_a_material_draws_the_whole_set_and_a_rejected_change_nothing(web, job):
     assert [i["state"] for i in web.get(f"/api/jobs/{job}/chat").json()["items"] if i["kind"] == "change"] == ["accepted", "rejected"]
 
 
+def test_an_accepted_change_takes_the_wish_for_a_rebuild_test_along(web, job, monkeypatch):
+    card, got = say(web, job, proposed("Material", dict(parts={first_part(web, job): dict(material="BRASS")})))[-1]["id"], []
+    monkeypatch.setattr(web.module, "start", lambda jid, kind, ai=None: got.append((kind, ai)))
+    assert web.post(f"/api/jobs/{job}/chat/{card}?rebuild_by=codex", json={"accept": True}).status_code == 202
+    assert got == [("draw", dict(card=card, wish=dict(provider="codex", model="", base_url="")))]
+
+
 def test_an_answer_is_saved_before_it_counts_as_finished(web, job, monkeypatch):
     """The page may ask at any moment, also while the conversation is being saved. Told too early that nobody is writing, it read the file from before and missed the last card."""
     a, busy = web.module.assistant, []

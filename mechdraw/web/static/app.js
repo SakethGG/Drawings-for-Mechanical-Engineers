@@ -38,6 +38,7 @@ const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) {
 // ----------------------------------------------------------------- screens
 function show(name) {
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== name;
+  if (name !== 'setup') $('#agent-who').replaceChildren();              // the panels next to the sheets have the same fields
   const step = { upload: 0, setup: 1, sheets: 2, work: S.job?.model ? 2 : 0 }[name];
   document.querySelectorAll('.steps li').forEach((li, i) => {
     li.classList.toggle('on', i === step); li.classList.toggle('past', i < step);
@@ -109,7 +110,6 @@ async function follow() {
     if (j.error) toast(j.error);
     if (before === 'reviewing' && !j.error) { S.tab = 'review'; Review.reset(); }
     if (['rebuild', 'compare'].includes(j.task) && BUSY[before]) { S.tab = 'rebuild'; Rebuild.reset(); }
-    if (j.task === 'draw' && BUSY[before] && !j.error) try { if (await Rebuild.after()) return; } catch (e) { S.tab = 'rebuild'; toast(e.message); }
     if (S.job?.id === id) openSheets();
   }
   else { if (j.error) toast(j.error); openSetup(); }
@@ -238,10 +238,11 @@ const kindOf = p => partOpt(p).kind || p.kind;
 function estimate() {
   const m = S.job?.model;
   if (!m) return;
-  const made = m.parts.filter(p => kindOf(p) === 'make').length, asm = m.instances > 1;
-  const n = (asm && S.opts.assembly_sheet) + (asm && S.opts.exploded_sheet) + (S.opts.part_sheets ? (asm ? made : 1) : 0);
+  const made = m.parts.filter(p => kindOf(p) === 'make').length, asm = m.instances > 1, details = S.opts.part_sheets ? (asm ? made : 1) : 0;
+  const n = (asm && S.opts.assembly_sheet) + (asm && S.opts.exploded_sheet) + details;
   $('#estimate').textContent = n ? `About ${n} sheet${n > 1 ? 's' : ''}` : 'Turn on at least one kind of sheet';
   $('#generate').disabled = !n;
+  if (S.details !== details) Rebuild.option(S.details = details);
 }
 
 function buildParts() {
@@ -278,7 +279,7 @@ const openSetup = guard(async () => {
   $('#asm-name').textContent = m.name;
   $('#asm-facts').textContent = m.instances > 1 ? `${m.unique} unique parts, ${m.instances} in total` : 'Single part';
   $('#explode').closest('label').hidden = m.instances < 2;
-  show('setup'); estimate();
+  show('setup'); S.details = null; estimate();
   if (S.shown !== j.id) {
     S.shown = j.id;
     try {
@@ -292,13 +293,17 @@ const openSetup = guard(async () => {
 
 const generate = guard(async () => {
   const parts = Object.fromEntries(Object.entries(S.parts).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).filter(([, q]) => q !== '' && q != null))]).filter(([, v]) => Object.keys(v).length));
-  S.job = await api(`jobs/${S.job.id}/draw`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...S.opts, parts }) });
+  S.job = await api(`jobs/${S.job.id}/draw${await Service.wish()}`, json({ ...S.opts, parts }, LOCAL));
   await follow();
 });
 
 // ---------------------------------------------------------------- drawings
 const badge = (id, what) => n => { const b = $(id); b.hidden = !n; b.textContent = n; b.title = `${n} ${what}`; };
-const Service = createService({ S, el, api, toast, guard, follow, redraw: () => { Review.draw(); Rebuild.draw(); } });
+const Service = createService({ S, el, api, toast, guard, follow, redraw: () => {
+  const at = document.activeElement?.id;                                  // the field that was just changed is made anew
+  if ($('#setup').hidden) { Review.draw(); Rebuild.draw(); } else Rebuild.option();
+  if (at) document.getElementById(at)?.focus();
+} });
 const Review = createReview({ S, el, api, guard, follow, go: i => go(i), setBadge: badge('#badge', 'open'), service: Service });
 const Rebuild = createRebuild({ S, el, api, guard, follow, go: i => go(i), setBadge: badge('#badge-rebuild', 'not the same'), service: Service, openReview: () => tab('review') });
 const Chat = createChat({ S, el, api, guard, follow, service: Service, setBadge: badge('#badge-chat', 'waiting for your decision'), news: guard(async () => {
@@ -467,6 +472,7 @@ const route = guard(async () => {
   wire();
   try { S.meta = await api('meta'); } catch { show('upload'); return toast('The Mechdraw server does not answer. Start it with: python -m mechdraw serve'); }
   $('#limit').textContent = `${S.meta.max_mb} MB`;
+  $('#agent').hidden = !S.meta.at_home;
   $('#materials').replaceChildren(...S.meta.materials.map(m => el('option', { value: m })));
   $('#examples').replaceChildren(...S.meta.examples.map(x => el('button', { class: 'link', onclick: guard(async () => { const f = new FormData(); f.append('example', x.id); await begin(await api('jobs', { method: 'POST', body: f })); }) }, `Try the ${x.name.toLowerCase()}`)));
   await route();

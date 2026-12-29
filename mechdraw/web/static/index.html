@@ -77,10 +77,12 @@
         <div class="table-wrap"><table><thead><tr><th>Item</th><th>Name</th><th>Qty</th><th>Drawing</th><th>Material</th><th>Finish</th><th class="num">Size, mm</th></tr></thead><tbody id="rows"></tbody></table></div>
       </div>
     </div>
-    <form class="options" id="options" autocomplete="off">
-      <div id="groups"></div>
-      <div class="go-bar"><p id="estimate"></p><button class="btn main" id="generate">Generate drawings</button></div>
-    </form>
+    <div class="options">
+      <form id="options" autocomplete="off"><div id="groups"></div></form>
+      <label class="switch" id="agent" hidden><input type="checkbox" id="agent-on"><i></i><span>Let an AI agent rebuild the parts<small id="agent-why"></small></span></label>
+      <div class="ai" id="agent-who"></div>
+      <div class="go-bar"><p id="estimate"></p><button class="btn main" id="generate" form="options">Generate drawings</button></div>
+    </div>
   </section>
 
   <!-- working -->
