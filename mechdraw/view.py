@@ -18,7 +18,7 @@ from .frame import FLAG
 from .canvas import Arc, Image, Line, Poly, Text, bounds, chain, specks, text_width
 from .marks import ARROW, DATUM_STEM, arrow, arrows_fit, datum_box
 from .projection import hatch_lines, tidy
-from .standards import DIM_FIRST, DIM_LANES, DIM_STEP, DIM_STEP_TIGHT, EXT_GAP, EXT_PAST, SPECK
+from .standards import DIM_FIRST, DIM_LANES, DIM_STEP, DIM_STEP_TIGHT, EXT_GAP, EXT_PAST, SPECK, THREAD_GAP
 
 
 def seg_hit_rect(p, q, r):
@@ -137,6 +137,8 @@ class View:
         self.rings = []                          # circles around the areas of detail views: text keeps off these
         self.marks = []                          # boxes around the arrows of cutting planes: leaders keep off these
         self.slants, self.angles = [], []        # aligned and angular dimensions
+        self.crosses = {}                        # centre marks: place -> length from the middle
+        self.crests = set()                      # thin circles of threads: (x, y, radius)
         self.center_lines = []                   # (vertical?, position, low, high) of the axes that are drawn already
         self.items = []                          # the marks, with the numbers they are made from: see marks.py
         self.near = None                         # for a view that is placed freely: (view, point there) it belongs to
@@ -226,11 +228,33 @@ class View:
 
     def center_mark(self, c, r, extra=2.0):
         x, y = self.P(c)
-        L = r * self.s + extra
+        L, at = r * self.s + extra, (round(x, 1), round(y, 1))
+        if self.crosses.get(at, 0) > L - 1.0:              # there is one already, of this size or shorter on purpose beside a hole table
+            return
+        self.crosses[at] = L
         if r * self.s < 2.5:                               # small circle: plain cross, no dashes
             self.prims += [Line(x - L, y, x + L, y, "DIM"), Line(x, y - L, x, y + L, "DIM")]
         else:
             self.prims += [Line(x - L, y, x + L, y, "CENTER"), Line(x, y - L, x, y + L, "CENTER")]
+
+    def pitch_circle(self, c, d):
+        self.prims.append(Arc(*self.P(c), d / 2 * self.s, layer="CENTER"))
+
+    def thread_end(self, c, d, major):
+        """A thread seen along its axis: three quarters of a thin circle at the major diameter (ISO 6410)."""
+        (x, y), r = self.P(c), max(major / 2 * self.s, d / 2 * self.s + THREAD_GAP)
+        at = (round(x, 2), round(y, 2), round(r, 2))
+        if major * self.s > 1.5 and at not in self.crests:
+            self.crests.add(at)
+            self.prims.append(Arc(x, y, r, 100, 370, "THREAD"))
+
+    def thread_side(self, a, b, d, major):
+        """A thread in a section, along its axis from a to b: thin lines at the major diameter. The hatching runs on to the hole."""
+        (x1, y1), (x2, y2) = self.P(a), self.P(b)
+        L, off = math.hypot(x2 - x1, y2 - y1), max(major / 2 * self.s, d / 2 * self.s + THREAD_GAP)
+        if major * self.s > 1.5 and L > 1e-6:
+            for k in (off / L, -off / L):
+                self.prims.append(Line(x1 - (y2 - y1) * k, y1 + (x2 - x1) * k, x2 - (y2 - y1) * k, y2 + (x2 - x1) * k, "THREAD"))
 
     def tag(self, c, r, text):
         """Short label beside a hole, for hole tables."""

@@ -100,6 +100,22 @@ def _through(H, V, inside=0.6):
     return int(_crosses(H[:, :2] + inside * u, H[:, 2:] - inside * u, V).any(0).sum())
 
 
+def _unmarked(sh, b):
+    """The centres of the full circles in this part of a sheet where no thin or chain lines cross, both ways and out past the circle."""
+    turns = Counter()
+    for p in sh.prims:
+        if isinstance(p, Arc) and p.layer == "VISIBLE" and b[0] - 1 < p.cx < b[2] + 1 and b[1] - 1 < p.cy < b[3] + 1:
+            turns[(round(p.cx, 1), round(p.cy, 1), round(p.r, 1))] += p.a1 - p.a0
+    S, out = segments(sh, ("DIM", "CENTER", "CUTTING")), set()
+    lo, hi = np.minimum(S[:, :2], S[:, 2:]), np.maximum(S[:, :2], S[:, 2:])
+    for (x, y, r), a in turns.items():
+        c = np.array((x, y))
+        through = [((hi[:, 1 - i] - lo[:, 1 - i] < 0.01) & (abs(lo[:, 1 - i] - c[1 - i]) < 0.1) & (lo[:, i] < c[i] - 0.4) & (hi[:, i] > c[i] + 0.4)).any() for i in (0, 1)]
+        if a > 359 and not all(through):
+            out.add((x, y))
+    return out
+
+
 def check_sheet(sh, opts):
     out = []
 
@@ -176,6 +192,12 @@ def check_sheet(sh, opts):
     n = len(specks(sh.prims, SPECK))
     if n:
         add("warning", "stray-line", f"{plural(n, 'speck')} of outline too short to show anything")
+    if sh.meta.get("kind") == "part" and not sh.meta.get("limited"):
+        for v in sh.views:                               # a full circle is a bore, a boss or the outline of a round part
+            name = (v["label"] or f"the {v['name']} view").split("\n")[0]
+            n = 0 if v["name"] == "iso" else len(_unmarked(sh, v["body"]))
+            if n:
+                add("warning", "centre-marks", f"{plural(n, 'circle')} without a centre mark in {name}")
     if sh.meta.get("kind") == "part":
         cut = (sh.meta.get("plan") or {}).get("sections") or {}
         for v in sh.views:

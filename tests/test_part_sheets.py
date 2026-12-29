@@ -5,7 +5,9 @@ import re
 import pytest
 import solids as S
 
+from mechdraw.canvas import Arc, Line
 from mechdraw.features import analyse
+from mechdraw.part_sheet import Dims
 from mechdraw.qa import check_sheet
 
 
@@ -110,6 +112,53 @@ def test_projection_puts_the_views_on_the_right_side(angle, projection, side):
     end = next(n for n in ("right", "left") if n in v)
     assert (v["front"][0] - v[end][0]) * side * (1 if end == "right" else -1) > 0
     assert not errors(sheet, opts)
+
+
+def unmarked(sheet, opts):
+    return [f["message"] for f in check_sheet(sheet, opts) if f["rule"] == "centre-marks"]
+
+
+def chains(sheet, view):
+    """Chain lines and circles inside one view: (horizontal lines, upright lines, radii of circles in model units)."""
+    v = next(v for v in sheet.views if v["name"] == view)
+    x0, y0, x1, y1 = v["body"]
+    inside = lambda x, y: x0 <= x <= x1 and y0 <= y <= y1
+    lines = [p for p in sheet.prims if isinstance(p, Line) and p.layer in ("CENTER", "DIM", "CUTTING") and inside((p.x1 + p.x2) / 2, (p.y1 + p.y2) / 2)]
+    return sum(abs(p.y1 - p.y2) < 1e-6 for p in lines), sum(abs(p.x1 - p.x2) < 1e-6 for p in lines), \
+        sorted(round(p.r / v["scale"], 2) for p in sheet.prims if isinstance(p, Arc) and p.layer == "CENTER" and inside(p.cx, p.cy))
+
+
+ALL_VIEWS = {"P001": {"plan": {"views": ["top", "bottom", "left", "right", "back"]}}}
+
+
+def test_every_view_that_shows_a_hole_round_has_its_centre_marks(monkeypatch):
+    """The note on a hole stands in one view only. The marks belong to all of them."""
+    sheet, _, opts = S.draw(S.hub(), sheet="A2", parts=ALL_VIEWS)
+    assert not unmarked(sheet, opts)
+    assert chains(sheet, "left")[2] == chains(sheet, "right")[2] != []           # the pitch circle too, once in each
+    plate, _, usual = S.draw(S.plate())
+    assert "REAR VIEW" in S.words(plate, "label") and not unmarked(plate, usual)           # with the views that the program chooses
+    monkeypatch.setattr(Dims, "_centres", lambda self: None)                     # the checker sees it when they are missing
+    sheet, _, opts = S.draw(S.hub(), sheet="A2", parts=ALL_VIEWS)
+    assert any("right view" in m for m in unmarked(sheet, opts)) and not chains(sheet, "left")[2] == chains(sheet, "right")[2]
+
+
+def test_no_centre_mark_is_drawn_twice():
+    """Beside a hole table the crosses are shorter, to leave room for the tags."""
+    holes = [S.cyl(2, 8, (10 + 13 * i + 3 * j, 10 + 11 * j, 0)) for i in range(4) for j in range(3)]
+    sheet, _, opts = S.draw(S.cut(S.box(80, 50, 8), *holes), parts={"P001": {"plan": {"views": ["back"]}}})
+    assert any("HOLE TABLE" in w for w in S.words(sheet)) and not unmarked(sheet, opts)
+    cross = [(round((p.x1 + p.x2) / 2, 1), round((p.y1 + p.y2) / 2, 1), p.x1 == p.x2) for p in sheet.prims if isinstance(p, Line) and p.layer in ("DIM", "CENTER")]
+    v = next(v for v in sheet.views if v["name"] == "front")
+    at = [(round(v["origin"][0] + x * v["scale"], 1), round(v["origin"][1] + y * v["scale"], 1)) for x, y in ((10 + 13 * i + 3 * j, 10 + 11 * j) for i in range(4) for j in range(3))]
+    assert [cross.count((*q, up)) for q in at for up in (True, False)] == [1] * 24
+
+
+def test_a_shaft_shows_its_axis_in_every_view():
+    sheet, _, opts = S.draw(S.shaft(), sheet="A2", parts=ALL_VIEWS)
+    assert not unmarked(sheet, opts)
+    assert all(chains(sheet, v)[0] >= 1 for v in ("front", "top", "bottom", "back"))
+    assert all(min(chains(sheet, v)[:2]) >= 1 for v in ("left", "right"))
 
 
 def test_tiny_parts_are_enlarged_until_they_can_be_read():

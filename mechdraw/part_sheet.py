@@ -9,14 +9,14 @@ from types import SimpleNamespace
 import numpy as np
 
 from . import raster, tilt
-from .canvas import Arc, Line, Text
+from .canvas import Arc, Text
 from .features import AX, _vertices, bolt_circle, fillet_runs, flank_angle, group_holes, others, r3, recesses, turned_axis
 from .frame import measure_notes, new_sheet, notes_block, revision_block, table, text_height, title_block
 from .layout import GAP, arrange, centre, commit, free_spot, translate
 from .orient import frame_map, orient
 from .projection import DIRS as ALONG, FRAMES as AXES, clip_circle, hlr_task, project, section, sections
 from .jobs import run_many
-from .standards import ANSI_SERIES, ISO_SERIES, LINE_GAP, SHEETS, THREAD_GAP, mass_text, parse_scale, scale_text, usable_scales
+from .standards import ANSI_SERIES, ISO_SERIES, LINE_GAP, SHEETS, mass_text, parse_scale, scale_text, usable_scales
 from .tolerances import Tolerances, feature_list
 from .view import View, fmt
 
@@ -448,6 +448,7 @@ class Dims:
         self.hidden = []                                 # locations that no view shows: [(axis, value, sources)]
         self.model_defined, self.tables, self.rows, self.details, self._edges = [], [], {}, [], {}
         self._fixed, self._homes = {}, {}
+        self.circles, self.unmarked = [], set()          # pitch circles, holes too many to mark
         self._round, self._shown = plan.seen             # what each view shows does not depend on the scale
         self.round_datums = dict(plan.datum_round) if plan.opts.datums else {}         # letters that still need a place
         self.leaders = defaultdict(int)
@@ -780,6 +781,7 @@ class Dims:
         for t in tilts:
             self._tilt(t)
         self._marks()
+        self._centres()
         self._asked()
         self._emit()
 
@@ -997,6 +999,8 @@ class Dims:
                         tg.append((P, R))
                     if v not in self.crowded or k in placed:
                         view.center_mark(P, R)
+                    else:
+                        self.unmarked |= {(q.ax, r3(q.c[0]), r3(q.c[1]))}
                     self._thread_end(v, q, P)
                 self.call(v, tg, lines, covers, 9, letter)
             elif cuts:                                   # hidden from outside, but the section shows its wall
@@ -1008,8 +1012,9 @@ class Dims:
             pref = v or (cuts and cuts[0][1][0]) or None
             if bc:
                 c, d, _ = bc
+                self.circles.append((h.ax, c, d, g + [q for t in twins for q in t], v))
                 if v:
-                    self.views[v].prims.append(Arc(*view.P(self.pt(v, self.at(h.ax, c, h.lo))), d / 2 * view.s, layer="CENTER"))
+                    self.views[v].pitch_circle(self.pt(v, self.at(h.ax, c, h.lo)), d)
                 if not (turned and h.ax == 0):
                     bx = self.span(h.ax, c, h.lo, h.hi)
                     self.loc(a, c[0], pref, bx, "pattern centre", 70)
@@ -1027,26 +1032,57 @@ class Dims:
             for h in F.holes:
                 if v in self.views and h.ax != sax and not central(h) and abs(h.c[others(h.ax).index(sax)] - at) < 1e-2:
                     self.views[v].center_line(self.pt(v, self.at(h.ax, h.c, h.lo)), self.pt(v, self.at(h.ax, h.c, h.hi)))
-                    self._thread_side(v, h, sax)
+                    self._thread_side(v, h)
 
     def _thread_end(self, v, h, P):
-        """Thread seen along its axis: three quarters of a thin circle at the major diameter (ISO 6410)."""
-        view = self.cuts.get(v) or self.views[v]
-        if h.thread and major(h) * view.s > 1.5:
-            r = max(major(h) / 2 * view.s, h.d / 2 * view.s + THREAD_GAP)
-            view.prims.append(Arc(P[0] * view.s, P[1] * view.s, r, 100, 370, "THREAD"))
+        if h.thread:
+            (self.cuts.get(v) or self.views[v]).thread_end(P, h.d, major(h))
 
-    def _thread_side(self, v, h, sax):
-        """Thread in a section: thin lines at the major diameter. The hatching runs on to the hole."""
-        view, k = self.views[v], 3 - h.ax - sax
-        if not h.thread or major(h) * view.s <= 1.5:
-            return
-        off = max(major(h) / 2, h.d / 2 + THREAD_GAP / view.s)
-        _, lo, hi = next((s for s in h.steps if abs(s[0] - h.d) < 5e-3), (h.d, h.lo, h.hi))
-        for sg in (1, -1):
-            c = list(h.c)
-            c[others(h.ax).index(k)] += sg * off
-            view.prims.append(Line(*view.P(self.pt(v, self.at(h.ax, c, lo))), *view.P(self.pt(v, self.at(h.ax, c, hi))), "THREAD"))
+    def _centres(self):
+        """Centre marks, thread circles and pitch circles in every view that shows these features round, and not only where their note is."""
+        F = self.F
+        for v in self.views:
+            ax, side = DIRS[v]
+            round_ = []                                  # (radius seen, centre, how far the cross goes past it)
+            for m in F.bosses:
+                if m.ax == ax:
+                    P = self.pt(v, self.at(ax, [m.loc[k] for k in others(ax)], m.hi))
+                    round_.append((self.rim(v, P, {m.r}), P, 2.0))
+            for h in F.holes:
+                if h.ax == ax and (ax, r3(h.c[0]), r3(h.c[1])) not in self.unmarked:
+                    P, R = self.pt(v, self.at(ax, h.c, h.hi)), self.hole_rim(v, h)
+                    round_.append((R, P, 2.0))
+                    if h.thread and R and (h.thru or h.entry == side) and self.rim(v, P, {h.d / 2}):
+                        self._thread_end(v, h, P)
+            for s in F.slots:
+                if s.ax == ax:
+                    for sg in (1, -1) if s.dir >= 0 else (0,):
+                        q = list(s.c)
+                        if sg:
+                            q[others(ax).index(s.dir)] += sg * s.cc / 2
+                        P = self.pt(v, self.at(ax, q, s.hi))
+                        round_.append((self.rim(v, P, {s.w / 2}), P, 1.5))
+            for C in F.cyclic:
+                if C.ax == ax:
+                    tips = [math.radians(C.a_tip + 360 * i / C.n) for i in range(C.n)]
+                    if any(self.on_edge(v, self.pt(v, self.at(ax, (C.c[0] + C.tip / 2 * math.cos(t), C.c[1] + C.tip / 2 * math.sin(t)), C.hi))) for t in tips):
+                        round_.append((C.tip / 2, self.pt(v, self.at(ax, C.c, C.hi)), 2.0))
+            for R, P, extra in sorted(round_, key=lambda q: -q[0]):
+                if R:
+                    self.views[v].center_mark(P, R, extra)
+            done = [(c, d) for k, c, d, _, w in self.circles if w == v]
+            for k, c, d, holes, w in self.circles:
+                places = {(r3(h.c[0]), r3(h.c[1])): 0 for h in holes}
+                for h in holes if k == ax and not any(abs(d - e) < 0.02 and math.dist(c, q) < 0.02 for q, e in done) else ():
+                    places[(r3(h.c[0]), r3(h.c[1]))] |= bool(self.hole_rim(v, h))
+                if sum(places.values()) > len(places) / 2:
+                    self.views[v].pitch_circle(self.pt(v, self.at(ax, c, 0.0)), d)
+                    done.append((c, d))
+
+    def _thread_side(self, v, h):
+        if h.thread:
+            _, lo, hi = next((s for s in h.steps if abs(s[0] - h.d) < 5e-3), (h.d, h.lo, h.hi))
+            self.views[v].thread_side(self.pt(v, self.at(h.ax, h.c, lo)), self.pt(v, self.at(h.ax, h.c, hi)), h.d, major(h))
 
     def _bore_dims(self, h):
         """The through bore of a turned part, dimensioned like its outside: diameters across the section, and the depth of every step
@@ -1640,7 +1676,9 @@ class Dims:
     def _turned(self):
         """Diameters on the axis view. Steps are dimensioned off the end they can be reached from."""
         F, V, b = self.F, self.views["front"], self.F.box
-        V.center_line((b[0], 0), (b[3], 0), 4)
+        for v, view in self.views.items():               # the axis, in every view from the side
+            if self.in_plane(v, 0):
+                view.center_line(self.pt(v, (b[0], 0, 0)), self.pt(v, (b[3], 0, 0)), 4)
         steps = defaultdict(list)
         for m in F.bosses:
             if m.ax == 0 and math.hypot(m.loc[1], m.loc[2]) < 1e-2 and not self.in_groove(m):
