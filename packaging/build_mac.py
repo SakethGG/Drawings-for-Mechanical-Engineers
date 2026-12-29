@@ -53,6 +53,8 @@ def python(work, to):
     run("uv", "python", "install", PYTHON, "--install-dir", work / "python", "--no-bin")
     src = next(p for p in (work / "python").glob(f"cpython-{PYTHON}-macos-*") if not p.is_symlink())
     shutil.copytree(src, to, symlinks=True)
+    for f in (to / "lib" / "python3.13").glob("_sysconfigdata_*.py"):     # uv writes the folder into it
+        f.write_text(f.read_text(encoding="utf-8").replace(str(src), "/install"), encoding="utf-8")
     return to / "bin" / "python3.13"
 
 
@@ -117,6 +119,9 @@ def build(out, work):
     stamped = [p for p in res.rglob("*.pyc") if p.read_bytes()[4:8] != b"\x01\0\0\0"]
     if stamped:
         sys.exit(f"Compiled with a time stamp: {', '.join(map(str, stamped[:5]))}")
+    private = [p for p in app.rglob("*") if p.is_file() and not p.is_symlink() and str(Path.home()).encode() in p.read_bytes()]
+    if private:
+        sys.exit(f"Your home folder is named in {', '.join(map(str, private[:5]))}")
 
     run(exe, "-B", HERE / "icon.py", res / "Mechdraw.icns")
     parts = list(binaries(app))
