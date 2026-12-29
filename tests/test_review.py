@@ -324,4 +324,4 @@ def test_the_command_line(out, tmp_path):
     assert a.returncode == 0 and json.loads((out / "options.json").read_text(encoding="utf-8"))["parts"]["P001"]["tolerances"][0]["value"] == 0.25
     assert run("approve", out, "T7").returncode == 2 and run("brief", tmp_path).returncode == 2
     r = run("review", "examples/bracket_vise.step", "-o", out, "--provider", "openai", env={k: v for k, v in os.environ.items() if k != "OPENAI_API_KEY"})
-    assert r.returncode == 2 and "Enter an API key for OpenAI first" in r.stderr
+    assert r.returncode == 2 and "Enter an API key for OpenAI first, or choose Claude Code or Codex" in r.stderr

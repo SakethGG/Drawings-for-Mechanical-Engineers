@@ -378,7 +378,7 @@ class Review:
         try:
             self.names = {p["id"]: p["name"] for p in self.man["parts"]}
             self.old, before = approval.load(self.out), {pid: (p.get("plan") or {}) for pid, p in (self.opts.get("parts") or {}).items()}
-            self.say(0.02, f"{self.ai.model} is looking at the assembly")
+            self.say(0.02, f"{self.ai.who} is looking at the assembly")
             a = self.analyse()
             self.step_done("Looked at the assembly")
             plans = {pid: v for pid, v in self.each(self.plan_views, "Checked the views of {}").items() if v}
@@ -396,8 +396,7 @@ class Review:
                     raise
                 self.problems.append(f"The last check over the whole set is missing: {e}")
             self.step_done("Checked all suggestions together")
-            by = f"{self.ai.name}, {self.ai.model}"
-            review, bad = approval.suggest(self.out, data, by, before)
+            review, bad = approval.suggest(self.out, data, self.ai.by, before)
             review["problems"] = self.problems + bad
             review["usage"] = dict(requests=self.ai.calls, input_tokens=self.ai.input_tokens, output_tokens=self.ai.output_tokens, pictures=not self.ai.blind)
             approval.save(self.out, review)

@@ -77,7 +77,7 @@ class Rebuild:
         for n in range(1, READINGS + 1):
             a = self.read(pid, pictures, folder)
             v = self.run_one(rebuild.judged, solid, a, rebuild.texts_of(row), self.opts, rebuild.zero(row))
-            r = rebuild.result(row, v, a, f"{self.ai.name}, {self.ai.model}", self.out, n)
+            r = rebuild.result(row, v, a, self.ai.by, self.out, n)
             if keep is None or (r["state"] == "passed", "refused" not in r, -r.get("off", 0)) > (keep["state"] == "passed", "refused" not in keep, -keep.get("off", 0)):
                 keep = r
             if keep["state"] == "passed":
@@ -90,7 +90,7 @@ class Rebuild:
         try:
             self.say(0.02, "Reading the model for the comparison")
             self.solids, problems = rebuild.models(self.step, self.out, list(self.rows)), {}
-            self.say(0.05, f"{self.ai.model} is rebuilding {len(self.rows)} part{'s' if len(self.rows) > 1 else ''} from the drawings")
+            self.say(0.05, f"{self.ai.who} is rebuilding {len(self.rows)} part{'s' if len(self.rows) > 1 else ''} from the drawings")
 
             def one_part(pid):
                 name = plain(self.rows[pid]["title"])

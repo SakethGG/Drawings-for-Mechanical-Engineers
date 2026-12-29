@@ -1,7 +1,8 @@
 """One question to any AI model: text and pictures in, an object that matches a schema out.
 
-Claude is asked through Anthropic's own package. OpenAI, Gemini, Ollama and most others understand the format of OpenAI's
-chat completions, so one adapter serves them all. Nothing here knows about drawings.
+With an API key, Claude is asked through Anthropic's own package. OpenAI, Gemini, Ollama and most others understand the format of OpenAI's
+chat completions, so one adapter serves them all. Without a key, Claude Code or Codex asks, with the plan of the person: see programs.py.
+Nothing here knows about drawings.
 """
 from __future__ import annotations
 
@@ -13,6 +14,9 @@ import re
 import threading
 from urllib.parse import urlsplit
 
+from . import programs
+from .programs import PROGRAMS
+
 PROVIDERS = {
     "claude": dict(name="Claude (Anthropic)", base_url="https://api.anthropic.com", env="ANTHROPIC_API_KEY", model="claude-opus-5-6",
                    keys="https://platform.claude.com/settings/keys"),
@@ -21,6 +25,7 @@ PROVIDERS = {
                    keys="https://aistudio.google.com/apikey"),
     "ollama": dict(name="Ollama, on this computer", base_url="http://localhost:11434/v1/", env="", model="", keys=""),
     "other": dict(name="Another service (OpenAI format)", base_url="", env="MECHDRAW_AI_KEY", model="", keys=""),
+    **{k: dict(name=p["name"], base_url="", env="", model="", keys="") for k, p in PROGRAMS.items()},
 }
 OWN_ADDRESS = ("ollama", "other")                        # only these take an address from the person
 MAX_TOKENS = 32000
@@ -36,6 +41,10 @@ class AIError(Exception):
     def __init__(self, text, stop=False):
         super().__init__(text)
         self.stop = stop
+
+
+def NO_KEY(name):
+    return AIError(f"Enter an API key for {name} first, or choose Claude Code or Codex, which need none", True)
 
 
 def check_url(url):
@@ -92,6 +101,8 @@ def read_json(text):
 
 # ------------------------------------------------------------------------------ clients
 class Client:
+    automatic = False                                    # it can choose a model by itself
+
     def __init__(self, provider, model="", key="", base_url=""):
         if provider not in PROVIDERS:
             raise AIError(f"Unknown provider {provider!r}. There are {', '.join(PROVIDERS)}")
@@ -99,10 +110,20 @@ class Client:
         if base_url and provider not in OWN_ADDRESS:
             raise AIError(f"{P['name']} has a fixed address. For another one, choose {PROVIDERS['other']['name']!r}")
         self.provider, self.name, self.model = provider, P["name"], model or P["model"]
-        self.key, self.base_url = key_for(provider, key), check_url(base_url or P["base_url"])
+        self.key, self.base_url = key_for(provider, key), "" if provider in PROGRAMS else check_url(base_url or P["base_url"])
         self.calls = self.input_tokens = self.output_tokens = 0
         self.blind = False                               # the model turned out not to take pictures
         self.level, self._lock = 0, threading.Lock()     # which way of asking for JSON works: 0 is the strictest
+
+    @property
+    def who(self):
+        """Who answers, inside a sentence."""
+        return self.model
+
+    @property
+    def by(self):
+        """Who has answered, for the record."""
+        return f"{self.name}, {self.model}"
 
     # -- to be given by the adapters
     def _send(self, system, text, images, schema, name, level):
@@ -116,7 +137,7 @@ class Client:
     # -- the same for all
     def ask(self, system, text, images, schema, name):
         """images: PNG files as bytes. Returns an object that matches the schema."""
-        if not self.model:
+        if not (self.model or self.automatic):
             raise AIError("Choose a model first", stop=True)
         extra, why = "", ""
         for _ in range(2):
@@ -129,7 +150,7 @@ class Client:
             if not why:
                 return v
             extra = f"\n\nYour last reply could not be used: {why}. Reply with the complete JSON object only."
-        raise AIError(f"{self.model} did not answer in the form that is needed ({why}). A larger model may do better")
+        raise AIError(f"{self.who} did not answer in the form that is needed ({why}). A larger model may do better")
 
     def _try(self, system, text, images, schema, name):
         """Newer services enforce the schema. For others the schema goes into the text; a model without eyes gets no pictures."""
@@ -204,7 +225,7 @@ class Claude(Client):
             except (sdk.APIError, sdk.AnthropicError, TypeError) as e:          # TypeError: the package found no way to sign in
                 if isinstance(e, TypeError) and "auth" not in str(e).lower():
                     raise
-                raise AIError("Enter an API key for Claude first", True) if isinstance(e, TypeError) else self._explain(sdk, e) from None
+                raise NO_KEY("Claude") if isinstance(e, TypeError) else self._explain(sdk, e) from None
             if m.stop_reason != "schema_enforcement_failed":                    # rare, and asking again usually helps
                 break
         if m.stop_reason == "refusal":
@@ -218,14 +239,14 @@ class Claude(Client):
         try:
             return [m.id for m in c.models.list(limit=100)]
         except (sdk.APIError, sdk.AnthropicError, TypeError) as e:
-            raise self._explain(sdk, e) if isinstance(e, sdk.APIError) else AIError("Enter an API key for Claude first", True) from None
+            raise self._explain(sdk, e) if isinstance(e, sdk.APIError) else NO_KEY("Claude") from None
 
 
 class OpenAIFormat(Client):
     def _client(self):
         import openai
         if not self.key and self.provider in ("openai", "gemini"):
-            raise AIError(f"Enter an API key for {self.name} first", True)
+            raise NO_KEY(self.name)
         return openai, openai.OpenAI(api_key=self.key or "none", base_url=self.base_url, max_retries=3, timeout=900)
 
     def _send(self, system, text, images, schema, name, level):
@@ -258,5 +279,34 @@ class OpenAIFormat(Client):
             raise self._explain(sdk, e) from None
 
 
+class Installed(Client):
+    """Claude Code or Codex on this computer, where the person is signed in. No key, and one process for each question."""
+    automatic = True
+
+    def __init__(self, provider, model="", key="", base_url=""):
+        super().__init__(provider, model, "", base_url)
+        self.used = ""
+        try:
+            programs.usable(provider, model)
+        except programs.Trouble as e:
+            raise AIError(str(e), True) from None
+
+    who = property(lambda self: self.name)
+    by = property(lambda self: ", ".join(filter(None, (self.name, self.used or self.model))))
+
+    def _send(self, system, text, images, schema, name, level):
+        try:
+            reply, used, i, o = programs.ask(self.provider, system, text, images, schema if level == 0 else None, self.model)
+        except programs.Trouble as e:
+            if e.old and level == 0:
+                raise Refused(str(e)) from None
+            raise AIError(str(e), e.stop) from None
+        self.used = used or self.used
+        return reply, i, o
+
+    def models(self):
+        return [m["id"] for m in programs.ready(self.provider)["models"]]
+
+
 def connect(provider, model="", key="", base_url=""):
-    return (Claude if provider == "claude" else OpenAIFormat)(provider, model, key, base_url)
+    return (Claude if provider == "claude" else Installed if provider in PROGRAMS else OpenAIFormat)(provider, model, key, base_url)

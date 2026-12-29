@@ -95,7 +95,7 @@ def _rebuild(a):
         from .ai.rebuilder import Rebuild
         try:
             ai = connect(a.provider, a.model, base_url=a.base_url)
-            if not ai.model:
+            if not (ai.model or ai.automatic):
                 print("Choose one with --model:\n  " + "\n  ".join(ai.models()))
                 return 2
             _, problems = Rebuild(ai, a.step, a.out, a.part, say).run()
@@ -132,7 +132,7 @@ def _review(a):
     say = lambda f, m: print(f"{f * 100:5.0f}%  {m}", file=sys.stderr, flush=True)
     try:
         ai = connect(a.provider, a.model, base_url=a.base_url)
-        if not ai.model:
+        if not (ai.model or ai.automatic):
             print("Choose one with --model:\n  " + "\n  ".join(ai.models()))
             return 2
         if not (Path(a.out) / "manifest.json").is_file():
@@ -215,7 +215,7 @@ def main(argv=None):
     p.add_argument("step")
     p.add_argument("-o", "--out", required=True, help="folder with the drawings")
     p.add_argument("--part", action="append", default=[], metavar="PART_ID", help="only this part. Can be repeated")
-    p.add_argument("--provider", default="claude", help="who reads: claude, openai, gemini, ollama or other, with the key in the environment as for review")
+    p.add_argument("--provider", default="claude", help="who reads: claude-code or codex with your plan, or claude, openai, gemini, ollama or other with a key, as for review")
     p.add_argument("--model", default="", help="name of the model. It has to be able to read pictures")
     p.add_argument("--base-url", default="", help="address of the service, for ollama and other")
     g = p.add_mutually_exclusive_group()
@@ -238,12 +238,13 @@ def main(argv=None):
     p.add_argument("--reject", nargs="+", default=[], metavar="ID")
     p.add_argument("--answer", action="append", default=[], metavar="ID=TEXT", help="answer a question, e.g. --answer Q3=\"STEEL C45\"")
     p.add_argument("-c", "--config", help="options file to change (default: OUT/options.json)")
-    p = sub.add_parser("review", help="let an AI model look at a set and suggest views and tolerances. The key comes from the environment")
+    p = sub.add_parser("review", help="let an AI model look at a set and suggest views and tolerances (see docs/AI_REVIEW.md)")
     p.add_argument("step")
     p.add_argument("-o", "--out", required=True, help="folder with the drawings. They are made first when it is empty")
     p.add_argument("-c", "--config", help="options file. New views are written into it (default: OUT/options.json)")
-    p.add_argument("--provider", default="claude", help="claude (ANTHROPIC_API_KEY), openai (OPENAI_API_KEY), gemini (GEMINI_API_KEY), ollama, other (MECHDRAW_AI_KEY)")
-    p.add_argument("--model", default="", help="name of the model. Without it, claude uses its default and the others list what there is")
+    p.add_argument("--provider", default="claude", help="claude-code or codex: the program on this computer, signed in with your Claude or ChatGPT plan, without a key. Or a service with the key in the environment: "
+                                                         "claude (ANTHROPIC_API_KEY), openai (OPENAI_API_KEY), gemini (GEMINI_API_KEY), ollama (no key), other (MECHDRAW_AI_KEY)")
+    p.add_argument("--model", default="", help="name of the model. Without it, claude, claude-code and codex use their default and the others list what there is")
     p.add_argument("--base-url", default="", help="address of the service, for ollama and other")
     p.add_argument("--note", default="", help="what the model should know: load, speed, how the parts are made")
     p.add_argument("--part", action="append", default=[], metavar="PART_ID", help="review only this part. Can be repeated")
