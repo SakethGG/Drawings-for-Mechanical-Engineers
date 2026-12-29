@@ -1,5 +1,7 @@
 # Third-party files in this repository
 
+Mechdraw itself is under the MIT licence, see [`LICENSE`](LICENSE). These files in it come from others:
+
 | File | Origin | Licence |
 | --- | --- | --- |
 | `mechdraw/fonts/ShareTech-Regular.ttf`, `mechdraw/web/static/fonts/ShareTech-Regular.ttf` | Share Tech, Carrois Type Design, from Google Fonts | SIL Open Font License 1.1, text in `ShareTech-OFL.txt` next to each file |

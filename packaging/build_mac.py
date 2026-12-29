@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 PYTHON = "3.13.18"
-SOURCES = ("mechdraw", "examples", "docs", ".claude/skills", "AGENTS.md", "CLAUDE.md", "THIRD_PARTY_NOTICES.md", "requirements.txt")
+SOURCES = ("mechdraw", "examples", "docs", ".claude/skills", "AGENTS.md", "CLAUDE.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "requirements.txt")
 SPARE = ("lib/python3.13/test", "lib/python3.13/idlelib", "lib/python3.13/tkinter", "lib/python3.13/turtledemo", "lib/python3.13/turtle.py", "lib/python3.13/ensurepip",
          "lib/python3.13/lib-dynload/_tkinter*", "lib/python3.13/config-*", "lib/tcl*", "lib/tk*", "lib/itcl*", "lib/thread*", "lib/libtcl*", "lib/libpython*.tbd*",
          "lib/pkgconfig", "include", "share", "bin/idle*", "bin/pip*", "bin/pydoc*", "bin/python*-config", "lib/python3.13/site-packages/pip", "lib/python3.13/site-packages/pip-*",

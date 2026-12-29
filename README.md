@@ -151,6 +151,9 @@ python -m pytest -q
 MECHDRAW_START=spawn python -m pytest -q    # on Linux: the same with the child processes of Windows and macOS
 ```
 
-## Licences of included files
+## Licence
 
-See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Mechdraw is open source under the [MIT licence](LICENSE). You may use it, change it and pass it on, also commercially, as long as the
+licence text stays with it. It comes without any warranty, so check every drawing before something is made from it.
+
+A font and the 3D viewer come from others and have licences of their own: see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

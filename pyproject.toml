@@ -2,14 +2,19 @@
 name = "mechdraw"
 description = "Turns a STEP assembly into a complete set of engineering drawings"
 readme = "README.md"
+license = "MIT AND OFL-1.1"                              # the font has the second one
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "mechdraw/fonts/ShareTech-OFL.txt", "mechdraw/web/static/vendor/three-LICENSE.txt"]
 requires-python = ">=3.11"
 dynamic = ["version", "dependencies"]
+
+[project.urls]
+Repository = "https://github.com/SakethGG/Drawings-for-Mechanical-Engineers"
 
 [project.scripts]
 mechdraw = "mechdraw.cli:main"
 
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
