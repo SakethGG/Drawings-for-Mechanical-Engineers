@@ -32,7 +32,8 @@ def answer(schema, data):
         out += [dict(feature=i, type="roughness", symbol="", value="Ra 3.2", datums=[], reason="Seat", confidence="low") for i in faces[:1]]
         return dict(tolerances=out, questions=[dict(topic="material", question="Which material?", why="It is not in the CAD file")])
     ids = has["remove"]["items"]["properties"]["id"]["enum"]
-    rough = [s["id"] for s in data["suggestions"] if s["choice"].startswith("Ra")]
+    rough = [s["id"] for s in data["suggestions"] if s["choice"].startswith("Ra") and not s.get("settled")]
+    assert ids == [s["id"] for s in data["suggestions"] if not s.get("settled")]
     return dict(remove=[dict(id=rough[0], reason="Not needed")] if rough else [], change=[dict(id=rough[1], value="1.6", reason="Finer")] if len(rough) > 1 else [],
                 summary=f"{len(ids)} suggestions were read together.", questions=[dict(topic="function", question="Which load acts on it?", why="It decides the fits")])
 

@@ -382,6 +382,7 @@ def suggest(out, data, by="", before_ai=None, write=True):
     review["by"] = _text(str(by or data.get("by") or review["by"] or "AI"), 60, "by")
     review["made"] = time.strftime("%Y-%m-%d %H:%M")
     review["problems"] = bad
+    review["left"] = [pid for pid in review.get("left") or () if pid in rows and pid not in parts]           # what a review that stopped early did not get to
     _refresh(review, man)
     if write:
         save(out, review)

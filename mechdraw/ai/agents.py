@@ -5,6 +5,7 @@
     tolerancer   looks at each detail sheet and picks fits, geometrical tolerances and roughness for it
     checker      reads all suggestions together and removes what is contradictory or needless
 
+Each part goes from its views to its tolerances before the next one starts, so what is finished counts when a plan reaches its limit.
 They only choose. Sizes and limits come from the model and the tables, `approval.suggest` checks every choice, and nothing
 of it is printed as a tolerance before a person has accepted it. Any model will do, see providers.py.
 """
@@ -82,6 +83,7 @@ CHECKER = """You are the chief engineer. Colleagues have suggested tolerances fo
 
 Look for: fits where the two sides do not belong together (the effect of each fit is worked out for you), a tolerance that the function does not need, zones that are finer than the seat or the process can justify, the same thing said twice, and roughness that does not match the tolerance.
 Remove or change only what is wrong. Refer to suggestions by their id. The value of a change has the same form as the one it replaces.
+What is marked as settled comes from an earlier review or was decided by the person. It stays, so the others have to fit it.
 Then write a summary of at most four sentences for the person: what the assembly does, what matters most, and what needs their decision first.
 Give the questions that concern the whole set. Do not repeat questions about single parts."""
 
@@ -187,6 +189,7 @@ class Review:
         self.scratch = Path(tempfile.mkdtemp(prefix="mechdraw-review-"))
         self.pdf, self.kernel, self.tell = threading.Lock(), threading.Semaphore(DRAW_AT_ONCE), threading.Lock()
         self.problems, self.steps, self.done = [], 2 + 2 * len(self.rows), 0
+        self.over = None                                 # why no further question can be answered, such as the limit of a plan
 
     # -- help
     def step_done(self, message):
@@ -249,7 +252,7 @@ class Review:
         return a
 
     def plan_views(self, pid):
-        """Look, change, look again. Returns (plan, reason) or None when the sheet is fine as it is."""
+        """Look, change, look again. Returns (plan, reason), or None when the sheet is fine as it is, and the folder with the sheet to go on with."""
         old = (self.opts.get("parts") or {}).get(pid, {}).get("plan") or {}
         best, reason, folder, page = old, "", self.out, self.rows[pid]["page"]
         tried, log, test = [old], [], rebuild.told(self.out, pid)
@@ -282,18 +285,18 @@ class Review:
                 continue
             log.append(dict(plan=plan, result="Drawn. This is the sheet that you see now"))
             best, reason, folder, page = plan, a["reason"], trial, 1
-        return (best, reason) if best != old else None
+        return ((best, reason) if best != old else None), folder
 
-    def tolerance(self, pid):
-        """Suggestions for one part. What does not fit the part goes back to the model once."""
-        row, sheet = self.rows[pid], approval.brief(self.out, pid)
+    def tolerance(self, pid, folder):
+        """Suggestions for one part, on the sheet in this folder. What does not fit the part goes back to the model once."""
+        row, sheet = next(s for s in approval.manifest(folder)["sheets"] if s.get("part") == pid), approval.brief(folder, pid)
         ids = [f["id"] for f in row["features"] if f.get("id")]
         if not ids:
             return dict(tolerances=[], questions=[])
         near = [{k: v for k, v in j.items() if k != "parts"} for j in self.fits if pid in j["parts"]]
         text, wrong = self.about(assembly=self.function, role=self.roles.get(pid, ""), joints=near, sheet=sheet, choices=approval.choices(self.man), answers=self.answers(pid)), ""
         for last in (False, True):
-            a = self.ai.ask(TOLERANCER, text + wrong, [self.picture(self.out, row["page"])], tolerance_schema(ids), "tolerances")
+            a = self.ai.ask(TOLERANCER, text + wrong, [self.picture(folder, row["page"])], tolerance_schema(ids), "tolerances")
             good, bad = [], []
             for t in a["tolerances"]:
                 try:
@@ -308,25 +311,27 @@ class Review:
             wrong = "\n\nThese suggestions cannot be used:\n- " + "\n- ".join(bad) + f"\nGive the complete answer again without them, or with a choice that is possible. Your last answer:\n{json.dumps(a)}"
 
     def check_all(self, data):
-        """The last word on the whole set. Changes `data`."""
+        """The last word on the whole set. Changes `data`, so only what this run has suggested and nobody has decided yet."""
         review, _ = approval.suggest(self.out, data, write=False)
-        rows = {i["id"]: i for i in review["items"] if i["type"] != "general"}
-        if not rows:
+        rows, own = {i["id"]: i for i in review["items"] if i["type"] != "general"}, {}
+        for n, i in rows.items():
+            same = (t for t in data["parts"].get(i["part"], {}).get("tolerances") or () if all(t.get(k) == i.get(k) for k in ("feature", "type", "symbol")) and str(t["value"]) == str(i["value"]))
+            if i["state"] == "proposed" and (t := next(same, None)):
+                own[n] = t
+        if not own:
             return
-        table = [dict(id=i["id"], part=self.names[i["part"]], on=i["label"], choice=i["text"], effect=i["effect"], reason=i["reason"]) for i in rows.values()]
+        table = [dict(id=n, part=self.names[i["part"]], on=i["label"], choice=i["text"], effect=i["effect"], reason=i["reason"], **({} if n in own else dict(settled=True))) for n, i in rows.items()]
         a = self.ai.ask(CHECKER, self.about(assembly=self.function, joints=[{k: v for k, v in j.items() if k != "parts"} for j in self.fits], suggestions=table,
                                             questions=[dict(part=self.names[q["part"]], question=q["question"]) for q in review["questions"] if q["part"]]),
-                        [], check_schema(list(rows)), "check")
-        find = lambda i: next(t for t in data["parts"][i["part"]]["tolerances"] if all(t.get(k) == i.get(k) for k in ("feature", "type", "symbol")))
+                        [], check_schema(list(own)), "check")
         for q in a["remove"]:
-            part = data["parts"][rows[q["id"]]["part"]]
-            part["tolerances"] = [t for t in part["tolerances"] if t is not find(rows[q["id"]])]
-            del rows[q["id"]]
+            t, part = own.pop(q["id"], None), data["parts"].get(rows[q["id"]]["part"])
+            if t:
+                part["tolerances"] = [o for o in part["tolerances"] if o is not t]
         for q in a["change"]:
-            i = rows.get(q["id"])
-            if i is None:
+            t, i = own.get(q["id"]), rows[q["id"]]
+            if not t:
                 continue
-            t = find(i)
             try:
                 new = to_entry(t | dict(value=q["value"], reason=q["reason"], symbol=t.get("symbol", ""), datums=t.get("datums", [])))
                 approval.check(new, self.rows[i["part"]])
@@ -337,18 +342,38 @@ class Review:
         data["questions"] = a["questions"]
 
     # -- the run
-    def each(self, job, message):
-        """One agent for every part, a few at a time. A part that fails does not stop the others, unless all would fail."""
+    def failed(self, pid, e):
+        """A step that fails does not stop the others, unless all would fail from now on."""
+        if getattr(e, "stop", False):
+            raise e
+        self.problems.append(f"{self.names[pid]}: {e}")
+
+    def part(self, pid):
+        """One part from start to end: its views, then its tolerances on the sheet with the new views. Returns ((plan, reason) or None, suggestions)."""
+        name, new, folder, found = approval.plain(self.names[pid]), None, self.out, {}
+        try:
+            new, folder = self.plan_views(pid)
+        except (AIError, ValueError) as e:
+            self.failed(pid, e)
+        self.step_done(f"Checked the views of {name}")
+        try:
+            found = self.tolerance(pid, folder)
+        except (AIError, ValueError) as e:
+            self.failed(pid, e)
+        self.step_done(f"Looked for tolerances on {name}")
+        return new, found
+
+    def every_part(self):
+        """A few parts at a time. When nothing more can be asked, the finished ones count and the others are left."""
         out = {}
 
         def one_part(pid):
+            if self.over:
+                return
             try:
-                out[pid] = job(pid)
-            except (AIError, ValueError) as e:
-                if getattr(e, "stop", False):
-                    raise
-                self.problems.append(f"{self.names[pid]}: {e}")
-            self.step_done(message.format(approval.plain(self.names[pid])))
+                out[pid] = self.part(pid)
+            except AIError as e:
+                self.over = e
         with ThreadPoolExecutor(ASK_AT_ONCE) as pool:
             jobs = [pool.submit(one_part, pid) for pid in self.rows]
             try:
@@ -357,6 +382,8 @@ class Review:
             except BaseException:
                 pool.shutdown(cancel_futures=True)
                 raise
+        if not out:
+            raise self.over
         return out
 
     def redraw(self, plans):
@@ -374,30 +401,32 @@ class Review:
         self.rows = {s["part"]: s for s in self.man["sheets"] if s.get("part") in self.rows}
 
     def run(self):
-        """Returns the review as it was filed for approval."""
+        """Returns the review as it was filed for approval. If it had to stop early, it holds the parts that were finished. `left` names the others and `stopped` says why."""
         try:
             self.names = {p["id"]: p["name"] for p in self.man["parts"]}
             self.old, before = approval.load(self.out), {pid: (p.get("plan") or {}) for pid, p in (self.opts.get("parts") or {}).items()}
             self.say(0.02, f"{self.ai.who} is looking at the assembly")
             a = self.analyse()
             self.step_done("Looked at the assembly")
-            plans = {pid: v for pid, v in self.each(self.plan_views, "Checked the views of {}").items() if v}
+            done = self.every_part()
+            plans, left = {pid: new for pid, (new, _) in done.items() if new}, [pid for pid in self.rows if pid not in done]
             if plans:
                 self.say(0.02 + 0.96 * self.done / (self.steps + 1), "Drawing the set with the new views")
                 self.redraw(plans)
-            found = self.each(self.tolerance, "Looked for tolerances on {}")
             data = dict(summary=a["function"], general=a["general"], questions=a["questions"], parts={
-                pid: dict(role=self.roles.get(pid, ""), **(dict(plan=plans[pid][0], plan_reason=plans[pid][1] or "Clearer views") if pid in plans else {}),
-                          **found.get(pid, {})) for pid in self.rows})
+                pid: dict(role=self.roles.get(pid, ""), **(dict(plan=plans[pid][0], plan_reason=plans[pid][1] or "Clearer views") if pid in plans else {}), **done[pid][1])
+                for pid in self.rows if pid in done})
             try:
-                self.check_all(data)
+                if not self.over:
+                    self.check_all(data)
             except AIError as e:
-                if e.stop:
-                    raise
-                self.problems.append(f"The last check over the whole set is missing: {e}")
+                self.over = e
+            if self.over and not left:
+                self.problems.insert(0, f"The last check over the whole set is missing: {self.over}")
             self.step_done("Checked all suggestions together")
             review, bad = approval.suggest(self.out, data, self.ai.by, before)
             review["problems"] = self.problems + bad
+            review["left"], review["stopped"] = sorted({*review["left"], *left}), str(self.over or "")
             review["usage"] = dict(requests=self.ai.calls, input_tokens=self.ai.input_tokens, output_tokens=self.ai.output_tokens, pictures=not self.ai.blind)
             approval.save(self.out, review)
             return review
@@ -405,7 +434,7 @@ class Review:
             shutil.rmtree(self.scratch, ignore_errors=True)
 
 
-def requests_needed(man):
-    """Fewest and most questions that a run asks, to tell the person before it starts."""
-    n = sum(bool(s.get("part")) for s in man["sheets"])
+def requests_needed(man, n=0):
+    """Fewest and most questions that a run asks, to tell the person before it starts. n: the number of parts, if not all."""
+    n = n or sum(bool(s.get("part")) for s in man["sheets"])
     return 2 + 2 * n, 2 + (ROUNDS + 2) * n

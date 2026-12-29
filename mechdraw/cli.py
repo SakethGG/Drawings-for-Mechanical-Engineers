@@ -149,6 +149,8 @@ def _review(a):
     print(approval.table(review))
     if review["problems"]:
         print("\nLeft out:\n  " + "\n  ".join(review["problems"]))
+    if review["left"]:
+        print(f"\nIt stopped early. {review['stopped']}\nParts that are left: {', '.join(review['left'])}. To go on, add this to the same command: " + " ".join(f"--part {p}" for p in review["left"]))
     u = review["usage"]
     print(f"\n{u['requests']} requests, {u['input_tokens']} tokens in, {u['output_tokens']} tokens out."
           + ("" if u["pictures"] else " This model takes no pictures, so it worked from the feature lists alone.")
