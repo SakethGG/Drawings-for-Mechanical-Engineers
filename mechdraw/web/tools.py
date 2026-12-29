@@ -1,8 +1,8 @@
-"""What Claude can do in the chat panel: look at one set of drawings, try a plan in a scratch folder, file suggestions and propose changes.
+"""What the assistant can do in the chat panel: look at one set of drawings, try a plan in a scratch folder, file suggestions and propose changes.
 
-`python -m mechdraw.web.tools JOB` answers on stdin and stdout with the Model Context Protocol (JSON-RPC, one message per line). web/assistant.py
-gives Claude these tools and no others, so it can neither run commands nor open files. Nothing here changes the set: a proposed change is a file
-in JOB/chat, which the page shows as a card. It is carried out when the person clicks on it: see `decide_change` in web/app.py.
+`python -m mechdraw.web.tools JOB NAME` answers on stdin and stdout with the Model Context Protocol (JSON-RPC, one message per line). NAME is who uses it, Claude or
+Codex. web/assistant.py gives them these tools and no others, so they can neither run commands nor open files. Nothing here changes the set: a proposed change is a
+file in JOB/chat, which the page shows as a card. It is carried out when the person clicks on it: see `decide_change` in web/app.py.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import threading
 from pathlib import Path
 
 from .. import __version__, approval, edit
-from ..standards import Options
+from ..standards import Options, parse_scale, usable_scales
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAT = "chat"                                            # the folder of the conversation in a job
@@ -97,8 +97,8 @@ def only_plan_of(change):
 
 # -------------------------------------------------------------------- tools
 class Tools:
-    def __init__(self, job):
-        self.job = Path(job).resolve()
+    def __init__(self, job, by="AI"):
+        self.job, self.by = Path(job).resolve(), by
         self.out, self.chat, self.drawing = self.job / "out", self.job / CHAT, None
 
     def man(self):
@@ -180,6 +180,9 @@ class Tools:
         (self.chat / "try.json").write_text(json.dumps(dict(part=pid, options=options)), encoding="utf-8")
         facts = dict(tried="in a scratch folder. The person does not see it yet: use propose if it is better", errors=dict(before=was[0], now=now[0]),
                      features_without_a_size=dict(before=was[1], now=now[1]), without_size=new["no_size"], findings=messages, views=new["views"], sheet_size=new["size"], scale=new["scale"], plan=new["plan"])
+        scale = parse_scale(new["scale"])
+        if scale and not any(abs(scale - s) < 1e-6 for s in usable_scales(options["standard"])):
+            facts["about the scale"] = "ISO 5455 does not recommend it. Take 1, 2, 5, 10, 20 or 50 to 1, or 1 to one of these, unless the person has asked for this one"
         return [told(facts), picture(png)]
 
     def suggest(self, suggestions):
@@ -187,7 +190,7 @@ class Tools:
             raise ValueError("Views and other parts of a plan go through the tool propose")
         self.man()
         before = {i["id"] for i in approval.load(self.out)["items"]}
-        review, bad = approval.suggest(self.out, suggestions, by="Claude")
+        review, bad = approval.suggest(self.out, suggestions, self.by)
         new = [{k: i.get(k) for k in ("id", "part", "text", "label", "effect")} for i in review["items"] if i["id"] not in before]
         return [told({"filed": new, "open questions": [q["question"] for q in review["questions"] if q["state"] == "open"], "refused, correct these and send them again": bad,
                       "next": "They wait in the tab AI review, where the person accepts, changes or rejects each one"})]
@@ -291,7 +294,7 @@ def listed():
 
 
 def call(tools, name, args):
-    """The result of one tool. What goes wrong is told to Claude in words, so that it can correct itself."""
+    """The result of one tool. What goes wrong is told in words, so that the model can correct itself."""
     try:
         if name not in LIST:
             raise ValueError(f"There is no tool {name!r}")
@@ -332,12 +335,12 @@ def answer(tools, m):
     return dict(jsonrpc="2.0", id=m["id"], error=dict(code=-32601, message="Method not found"))
 
 
-def main(job):
+def main(job, by="AI"):
     reply, sys.stdout = sys.stdout, sys.stderr           # nothing else may print between the replies
-    tools, todo = Tools(job), queue.Queue()
+    tools, todo = Tools(job, by), queue.Queue()
     tools.chat.mkdir(exist_ok=True)
 
-    def leave(*_):                                       # Claude has ended, or was stopped
+    def leave(*_):                                       # the program has ended, or was stopped
         tools.stop()
         os._exit(0)
     signal.signal(signal.SIGTERM, leave)
@@ -360,4 +363,4 @@ def main(job):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:3])

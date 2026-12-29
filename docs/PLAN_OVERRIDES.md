@@ -91,7 +91,7 @@ So when you change `front` or `up`, draw once, read the new `box`, and then set 
 | `section` | not given | A section is chosen when there are bores or pockets. One more is added, free on the sheet (`front#0` in `sections` of the plan), when a wall or pocket is hidden from all sides. With `section` in the plan there is only the one you name |
 | `datums` | `{"A": {"axis": "z", "at": 0}, "B": {"diameter": 62}}` | These surfaces carry the letters, instead of the ones chosen for you. A flat face is given by axis and position, a bore or boss by its diameter (with `axis` when several axes have that diameter). Dimensions start from the flat ones |
 | `origin` | `{"x": 0, "y": -20}` | The dimensions of this axis start here. The letters stay where they are |
-| `scale` | `"1:2"` | Fixed scale. The sheet gets an error when it does not fit |
+| `scale` | `"1:2"` | Fixed scale. When it does not fit, a smaller one is used and the sheet gets a warning. ISO 5455 recommends 1, 2, 5, 10, 20 and 50 to 1, and 1 to these. Take another one, such as 3:1, only when the person wants it |
 | `auxiliary` | `false` | No auxiliary view of a sloping portion. The slope is then given by the coordinates of its corners |
 | `details` | list | Enlarged views. `at` is `[right, up]` **in the coordinates of that view**, `radius` is the size of the circle in millimetres of the part, `scale` is optional |
 | `dims` | `{"x": [12.5, 40]}` | Dimensions that must be on the sheet: positions along an axis, as in `no_size`. The sheet reports it when no view shows an edge or a centre there |

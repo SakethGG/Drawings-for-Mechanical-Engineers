@@ -1,7 +1,7 @@
 // Mechdraw front end. Plain modules, no build step. The server owns all choices (GET /api/meta).
 import { createReview } from './review.js';
 import { createRebuild } from './rebuild.js';
-import { createChat } from './chat.js';
+import { WORK, createChat } from './chat.js';
 import { LOCAL, count, createService, json } from './service.js';
 import { createEditor } from './edit.js';
 const $ = s => document.querySelector(s);
@@ -301,11 +301,11 @@ const badge = (id, what) => n => { const b = $(id); b.hidden = !n; b.textContent
 const Service = createService({ S, el, api, toast, guard, follow, redraw: () => { Review.draw(); Rebuild.draw(); } });
 const Review = createReview({ S, el, api, guard, follow, go: i => go(i), setBadge: badge('#badge', 'open'), service: Service });
 const Rebuild = createRebuild({ S, el, api, guard, follow, go: i => go(i), setBadge: badge('#badge-rebuild', 'not the same'), service: Service, openReview: () => tab('review') });
-const Chat = createChat({ S, el, api, guard, follow, service: Service, setBadge: badge('#badge-claude', 'waiting for your decision'), news: guard(async () => {
+const Chat = createChat({ S, el, api, guard, follow, service: Service, setBadge: badge('#badge-chat', 'waiting for your decision'), news: guard(async () => {
   const id = S.job.id, j = await api('jobs/' + id);                       // it may have filed suggestions
   if (S.job?.id === id && S.job.state === 'done' && j.state === 'done') { S.job.review = j.review; Review.news(); }
 }) });
-const TABS = ['checks', 'rebuild', 'review', 'claude'];
+const TABS = ['checks', 'rebuild', 'review', 'chat'];
 function tab(name) {
   S.tab = name;
   for (const t of TABS) { $('#' + t).hidden = t !== name; $('#tab-' + t).setAttribute('aria-selected', String(t === name)); }
@@ -362,6 +362,7 @@ function checks() {
     el('dl', {}, ...[['Sheet', s.size], ['Scale', s.scale], s.dimensions && ['Dimensions', s.dimensions], s.datums.length && ['Datums', [...new Set(s.datums)].sort().join(', ')],
       s.part && ['Rebuilt', Rebuild.label(s.part)], Object.keys(s.by_hand || {}).length && ['By hand', Object.entries(s.by_hand).map(([k, n]) => `${n} ${k}`).join(', ')]].filter(Boolean).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, String(v))])),
     mine.length ? el('ul', {}, ...mine.map(item)) : el('p', { class: 'hint' }, 'Nothing to report on this sheet.'),
+    !S.job.outdated && el('button', { class: 'btn', type: 'button', onclick: () => { Chat.write(WORK); tab('chat'); } }, 'Let Claude or Codex work on it'),
     ...(all.length ? [el('h3', {}, 'Whole set'), el('ul', {}, ...all.map(item))] : []),
     r.qa.some(f => f.rule === 'material') ? el('button', { class: 'btn quiet', onclick: () => openSetup() }, 'Fill in materials') : null,
     el('p', { class: 'hint' }, 'The checks cover drafting rules, not your design. Have a competent person review every sheet before manufacture.'),
@@ -443,7 +444,7 @@ function wire() {
   // An AI tool in a terminal works next to this page, so look for news while one of its panels is open.
   setInterval(async () => {
     const box = $('#' + S.tab), at = document.activeElement;
-    if (['checks', 'claude'].includes(S.tab) || Edit.on || document.hidden || $('#sheets').hidden || S.job?.state !== 'done' || box.contains(at) && /INPUT|TEXTAREA|SELECT/.test(at.tagName) && at.type !== 'radio') return;
+    if (['checks', 'chat'].includes(S.tab) || Edit.on || document.hidden || $('#sheets').hidden || S.job?.state !== 'done' || box.contains(at) && /INPUT|TEXTAREA|SELECT/.test(at.tagName) && at.type !== 'radio') return;
     const id = S.job.id, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     try {
       const j = await api('jobs/' + id);

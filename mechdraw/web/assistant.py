@@ -1,8 +1,8 @@
-"""The chat panel: runs the Claude Code that the person has installed and signed in to, one process for each message.
+"""The chat panel: runs the Claude Code or the Codex that the person has installed and signed in to, one process for each message.
 
-Mechdraw sees no password, key or account name. Claude Code gets no tools of its own here, no settings, notes or skills of the person, only the tools
-of web/tools.py for the one set that is open. The conversation lies in JOB/chat: chat.json holds what the page shows, C1.json, C2.json … the changes
-that were proposed. Claude Code itself keeps its copy where it keeps all conversations of the person, and picks it up again with --resume.
+The program gets no tools of its own here, no settings or skills of the person, only the tools of web/tools.py for the one set that is open: see ai/programs.py.
+The conversation lies in JOB/chat: chat.json holds what the page shows, C1.json, C2.json … the changes that were proposed. The program itself keeps its copy where
+it keeps all conversations of the person, and goes on with that. When the person lets the other program go on, it is told what was said before.
 """
 from __future__ import annotations
 
@@ -10,25 +10,17 @@ import asyncio
 import json
 import os
 import re
-import shutil
 import signal
-import subprocess
 import sys
-import time
-from pathlib import Path
 
 from .. import approval
+from ..ai import programs
+from ..ai.programs import LIMIT, PROGRAMS
 from .tools import CHAT, ROOT, Already, merged
 
-LIMIT = float(os.environ.get("MECHDRAW_CHAT_SECONDS", "1800"))         # for one answer
 LONGEST = 8000                                           # characters of one message
 WORKING: dict[str, "Turn"] = {}
-SIGN_IN = "Claude Code is not signed in. Run claude in a terminal and sign in there, then check again."
-TOO_OLD = "This Claude Code is too old for the chat. Run claude update in a terminal, then try again."
-BLIND = "The tools of Mechdraw did not start, so Claude cannot see the set. Restart Mechdraw and try again."
-KNOWN = dict(at=0.0, state=None)
-# what a Claude Code around this server has set for its own children. How the person signs in stays.
-ITS_OWN = re.compile(r"CLAUDECODE|CLAUDE_(PID|EFFORT|AGENT_SDK_VERSION)|CLAUDE_CODE_(?!OAUTH_TOKEN$|USE_|SKIP_\w+_AUTH$|CLIENT_|GIT_BASH_PATH$)\w+")
+LOST = re.compile("No conversation found|no rollout found")            # the program has thrown its copy of the conversation away
 
 PROMPT = """You are the assistant in the side panel of Mechdraw, a program that turns a CAD assembly into a set of engineering drawings. The person looks at the \
 set in the same window. You help them to understand it and to improve it: views, sections, scale, sheet size, single dimensions, notes, findings of the checker, tolerances.
@@ -52,49 +44,24 @@ What you never do
 How you write
 - In the language of the person, in plain words, short: usually two to five sentences. The panel is narrow. No headings and no tables. Lists with "- " are fine.
 - Name parts by their names and sheets by their numbers, not by the ids or the names of tools and options. Say what you found, not which steps you took."""
+FOR_CODEX = """
 
-
-# --------------------------------------------------------------- Claude Code
-def program():
-    """Where Claude Code is, or nothing. An application started from the Dock has a short PATH, so the usual places are tried too."""
-    own = os.environ.get("MECHDRAW_CLAUDE")
-    if own:
-        return shutil.which(own) or ""
-    home = Path.home()
-    more = [home / ".local" / "bin", home / ".claude" / "local", home / "AppData" / "Roaming" / "npm", Path("/opt/homebrew/bin"), Path("/usr/local/bin"),
-            home / ".npm-global" / "bin", home / ".volta" / "bin", home / ".bun" / "bin", *sorted((home / ".nvm" / "versions" / "node").glob("*/bin"), reverse=True)]
-    return shutil.which("claude") or next((f for d in more if (f := shutil.which("claude", path=str(d)))), "")
-
-
-def environment():
-    env = {k: v for k, v in os.environ.items() if not ITS_OWN.fullmatch(k)}
-    path = env.get("PATH", "").split(os.pathsep)
-    more = [str(Path(program() or sys.executable).parent), "/opt/homebrew/bin", "/usr/local/bin"]             # one from npm needs to find node
-    return env | {"PATH": os.pathsep.join(path + [p for p in more if p not in path]), "MCP_TOOL_TIMEOUT": str(int(LIMIT * 1000)), "MAX_MCP_OUTPUT_TOKENS": "60000",
-                  "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
-
-
-def ready(again=False):
-    """Is it installed, is somebody signed in, and does that use their plan (or a key)? Who it is stays unread."""
-    if again or not KNOWN["state"] or time.time() - KNOWN["at"] > (600 if KNOWN["state"]["signed_in"] else 5):
-        exe, d = program(), {}
-        if exe:
-            try:
-                r = subprocess.run([exe, "auth", "status"], stdin=subprocess.DEVNULL, capture_output=True, timeout=20, env=environment())
-                d = json.loads(r.stdout.decode("utf-8", "replace"))
-            except (OSError, ValueError, subprocess.TimeoutExpired):
-                d = {}
-        d = d if isinstance(d, dict) else {}
-        KNOWN.update(at=time.time(), state=dict(installed=bool(exe), signed_in=d.get("loggedIn") is True, plan=d.get("authMethod") == "claude.ai"))
-    return KNOWN["state"]
+Your tools
+- If you call them from a script: a result holds text and pictures in `content`. Pass every picture on with image(), or you do not see it. Ask for 60000 output tokens when you read a guide.
+- Files and commands are out of reach here. Do not try to edit a file."""
 
 
 # ---------------------------------------------------------- the conversation
 def load(d):
+    """who: the program that has the session. A conversation from before there was a choice was one with Claude Code."""
     try:
-        return json.loads((d / CHAT / "chat.json").read_text(encoding="utf-8"))
+        chat = json.loads((d / CHAT / "chat.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return dict(session="", items=[])
+        return dict(who="", session="", items=[])
+    for i in chat["items"]:
+        if i["kind"] == "claude":
+            i["kind"] = "said"
+    return dict(who="claude-code") | chat
 
 
 def store(d, chat):
@@ -157,7 +124,7 @@ def shown(jid, d, drawing):
                 continue
             i = dict(kind="change", state=settled(d, c, drawing), **{k: c[k] for k in ("id", "title", "reason", "lines", "part", "picture")})
         items.append(i)
-    return dict(items=items, busy=bool(turn), now=turn.now if turn else "")
+    return dict(items=items, busy=bool(turn), now=turn.now if turn else "", who=chat["who"])
 
 
 def news(d):
@@ -168,13 +135,6 @@ def news(d):
             said.append(f"card {c['id']} ({c['title']}) was {'accepted, and the set was drawn with it' if c['state'] == 'accepted' else 'rejected'}")
             write(d / CHAT / f"{c['id']}.json", c | dict(told=True))
     return said
-
-
-def in_words(trouble):
-    """What Claude Code says about a problem, for somebody who does not sit in a terminal."""
-    if re.search(r"/login|not logged in", trouble, re.I):
-        return SIGN_IN
-    return TOO_OLD if "unknown option" in trouble else trouble[:600]
 
 
 def step_of(name, args):
@@ -188,14 +148,19 @@ def step_of(name, args):
 
 
 class Turn:
-    """One message and the answer to it."""
+    """One message and the answer to it. who: the program that answers, model: empty for the one that it takes by itself."""
 
-    def __init__(self, jid, d, text, about):
+    def __init__(self, jid, d, text, about, who="claude-code", model=""):
         (d / CHAT).mkdir(exist_ok=True)
-        self.jid, self.d, self.text, self.process, self.stopped, self.now, self.live, self.bad = jid, d, text, None, False, "Thinking", None, ""
+        self.jid, self.d, self.who, self.model, self.name = jid, d, who, model, PROGRAMS[who]["says"]
+        self.process, self.stopped, self.now, self.live, self.bad = None, False, "Thinking", None, ""
         self.chat = load(d)
         decided = news(d)
         self.message = "\n".join([f"[{about}]", *([f"[Since your last message: {'; '.join(decided)}]"] if decided else []), "", text])
+        if self.chat["who"] not in ("", who):            # the other program knows nothing of this conversation
+            self.add("note", text=f"{PROGRAMS[who]['name']} answers from here on")
+            self.tell_all()
+        self.chat["who"] = who
         self.add("you", text=text)
         store(d, self.chat)
 
@@ -203,22 +168,26 @@ class Turn:
         self.chat["items"].append(dict(kind=kind, **data))
         return self.chat["items"][-1]
 
+    def tell_all(self):
+        """Starts a session that is told what was said until now."""
+        items = self.chat["items"]
+        if items and items[-1]["kind"] == "you":         # the message itself
+            items = items[:-1]
+        said = [f"{'Person' if i['kind'] == 'you' else 'You'}: {i['text']}" for i in items if i["kind"] in ("you", "said")][-20:]
+        if said:
+            self.message = "[The conversation so far:\n" + "\n".join(said)[-12000:] + "]\n" + self.message
+        self.chat["session"] = ""
+
     def command(self):
-        folder = self.d / CHAT
-        write(folder / "tools.json", {"mcpServers": {"mechdraw": {"command": sys.executable, "args": ["-m", "mechdraw.web.tools", str(self.d)],
-                                                                  "env": {"PYTHONPATH": str(ROOT), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": os.environ.get("PYTHONDONTWRITEBYTECODE", "")}}}})
-        (folder / "prompt.txt").write_text(PROMPT, encoding="utf-8")
-        return [program(), "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--tools", "", "--strict-mcp-config", "--mcp-config", "tools.json",
-                "--allowedTools", "mcp__mechdraw", "--permission-prompts", "none", "--setting-sources", "", "--disable-slash-commands", "--system-prompt-file", "prompt.txt",
-                *(["--resume", self.chat["session"]] if self.chat["session"] else [])]
+        own = {k: v for k, v in os.environ.items() if k in ("MECHDRAW_START", "PYTHONDONTWRITEBYTECODE")}
+        server = dict(command=sys.executable, args=["-m", "mechdraw.web.tools", str(self.d), self.name], env={"PYTHONPATH": str(ROOT), "PYTHONUTF8": "1", **own})
+        return programs.talk(self.who, self.d / CHAT, PROMPT + (FOR_CODEX if self.who == "codex" else ""), server, self.chat["session"], self.model)
 
     async def run(self):
         try:
             await asyncio.wait_for(self.once(), LIMIT)
-            if self.bad and self.chat["session"] and "No conversation found" in self.bad and not self.stopped:      # Claude Code has thrown its copy away
-                said = [f"{'Person' if i['kind'] == 'you' else 'You'}: {i['text']}" for i in self.chat["items"][:-1] if i["kind"] in ("you", "claude")][-20:]
-                self.message = "[The conversation so far:\n" + "\n".join(said)[-12000:] + "]\n" + self.message
-                self.chat["session"] = ""
+            if self.chat["session"] and LOST.search(self.bad) and not self.stopped:
+                self.tell_all()
                 await asyncio.wait_for(self.once(), LIMIT)
         except asyncio.TimeoutError:
             self.bad = f"Stopped after {LIMIT / 60:.0f} minutes."
@@ -231,8 +200,7 @@ class Turn:
             if self.stopped:
                 self.add("note", text="Stopped")
             elif self.bad:
-                KNOWN["state"] = None                    # signed out, perhaps
-                self.add("error", text=in_words(self.bad))
+                self.add("error", text=str(programs.trouble(self.who, self.bad)))
             if (self.d / CHAT).is_dir():                 # not deleted meanwhile
                 store(self.d, self.chat)
 
@@ -240,8 +208,8 @@ class Turn:
         self.bad, done, last = "", False, ""
         if self.stopped:
             return
-        p = self.process = await asyncio.create_subprocess_exec(*self.command(), cwd=self.d / CHAT, env=environment(), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                                                                stderr=asyncio.subprocess.PIPE, start_new_session=True, limit=1 << 27)
+        p = self.process = await asyncio.create_subprocess_exec(*self.command(), cwd=self.d / CHAT, env=programs.environment(self.who), stdin=asyncio.subprocess.PIPE,
+                                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True, limit=1 << 27)
         errors = asyncio.create_task(p.stderr.read())
         if self.stopped:                                 # while it started
             return await self.end()
@@ -252,58 +220,83 @@ class Turn:
         except (BrokenPipeError, ConnectionResetError):
             pass                                         # it says why on its way out
         async for raw in p.stdout:
-            try:
-                e = json.loads(raw)
-            except ValueError:
-                last = raw.decode("utf-8", "replace").strip() or last
+            line = raw.decode("utf-8", "replace")
+            e = programs.event(line)
+            if not e:
+                last = line.strip() or last
                 continue
-            if isinstance(e, dict):
-                done = self.event(e) or done
-            if self.bad == BLIND:                        # it would answer all the same, without having seen anything
+            done = (self.codex if self.who == "codex" else self.claude)(e) or done
+            if self.bad and not done:                    # it would answer all the same, without having seen anything, or do what it may not
                 return await self.end()
         await p.wait()
-        if not done and not self.bad:
-            text = (await errors).decode("utf-8", "replace").strip().splitlines()
-            self.bad = (text or [last])[-1] or "Claude Code ended without an answer."
+        if not done:
+            text = (await errors).decode("utf-8", "replace").strip()
+            self.bad = text if re.search("unknown option|unexpected argument|failed to initialize", text) else (text.splitlines() or [last])[-1] or f"{self.name} ended without an answer."
         errors.cancel()
 
-    def event(self, e):
-        """Takes one line of its output. True for the last one."""
+    # -- what the programs report, one line at a time. True for the last one
+    def claude(self, e):
         kind = e.get("type")
         if kind == "system" and e.get("subtype") == "init":
             self.chat["session"] = e.get("session_id") or self.chat["session"]
             if any(s.get("name") == "mechdraw" and s.get("status") == "failed" for s in e.get("mcp_servers") or []):
-                self.bad = BLIND
+                self.bad = "The tools failed to initialize"
         elif kind == "stream_event":
             q = e.get("event") or {}
             if q.get("type") == "content_block_start":
                 self.close()
                 self.now = "Writing" if (q.get("content_block") or {}).get("type") == "text" else "Thinking"
             elif q.get("type") == "content_block_delta" and (q.get("delta") or {}).get("type") == "text_delta":
-                self.live = self.live or self.add("claude", text="")
+                self.live = self.live or self.add("said", text="")
                 self.live["text"] += q["delta"]["text"]
         elif kind == "assistant":
             for b in (e.get("message") or {}).get("content") or []:
                 if b.get("type") == "text" and b["text"].strip() and not e.get("error"):
-                    (self.live or self.add("claude", text=""))["text"] = b["text"]
+                    (self.live or self.add("said", text=""))["text"] = b["text"]
                     self.live = None
                 elif b.get("type") == "tool_use":
-                    self.close()
-                    self.now = step_of(b.get("name", "").removeprefix("mcp__mechdraw__"), b.get("input"))
-                    if not (self.chat["items"] and self.chat["items"][-1] == dict(kind="step", text=self.now)):
-                        self.add("step", text=self.now)
+                    self.step(b.get("name", "").removeprefix("mcp__mechdraw__"), b.get("input"))
             store(self.d, self.chat)
         elif kind == "user":                             # a tool has answered
-            self.now = "Thinking"
-            have = {i.get("id") for i in self.chat["items"]}
-            for c in cards(self.d):
-                if c["id"] not in have:
-                    self.add("change", id=c["id"])
+            self.answered()
         elif kind == "result":
             if e.get("is_error"):
                 self.bad = str(e.get("result") or "; ".join(map(str, e.get("errors") or [])) or "Claude Code reported an error.")
             return True
         return False
+
+    def codex(self, e):
+        kind, i = e.get("type"), e.get("item") or {}
+        odd = programs.forbidden(e)
+        if odd:
+            self.bad = f"Codex tried to {odd}, which it may not do here. Mechdraw has stopped it."
+        elif kind == "thread.started":
+            self.chat["session"] = e.get("thread_id") or self.chat["session"]
+        elif kind == "item.started" and i.get("type") == "mcp_tool_call":
+            self.step(i.get("tool", ""), i.get("arguments"))
+            store(self.d, self.chat)
+        elif kind == "item.completed" and i.get("type") == "mcp_tool_call":
+            self.answered()
+        elif kind == "item.completed" and i.get("type") == "agent_message" and (i.get("text") or "").strip():
+            self.add("said", text=i["text"])
+            store(self.d, self.chat)
+        elif kind == "turn.failed":
+            self.bad = str((e.get("error") or {}).get("message") or "Codex reported an error.")
+        return kind in ("turn.completed", "turn.failed")
+
+    def step(self, tool, args):
+        self.close()
+        self.now = step_of(tool, args)
+        if not (self.chat["items"] and self.chat["items"][-1] == dict(kind="step", text=self.now)):
+            self.add("step", text=self.now)
+
+    def answered(self):
+        """A tool has answered. It may have made a card."""
+        self.now = "Thinking"
+        have = {i.get("id") for i in self.chat["items"]}
+        for c in cards(self.d):
+            if c["id"] not in have:
+                self.add("change", id=c["id"])
 
     def close(self):
         """The text that was being written is complete."""
@@ -312,7 +305,7 @@ class Turn:
         self.live = None
 
     async def end(self):
-        """Ends Claude Code and what it has started: first politely, so that a drawing in a scratch folder ends too."""
+        """Ends the program and what it has started: first politely, so that a drawing in a scratch folder ends too."""
         p = self.process
         if p and p.returncode is None:
             signals(p, signal.SIGTERM)

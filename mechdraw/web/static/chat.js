@@ -1,14 +1,15 @@
-// The chat with Claude about the set that is open. It runs through the Claude Code of the person: see web/assistant.py.
-// Everything that Claude writes is set as text, never as HTML.
+// The chat about the set that is open. Claude or Codex answers, through the program that the person has signed in to on this computer: see web/assistant.py.
+// Everything that they write is set as text, never as HTML.
 import { LOCAL, json } from './service.js';
 
-const ASK = ['What do I still have to decide before this set can be used?', 'Explain the findings on this sheet', 'Would other views make this sheet easier to read?', 'Suggest fits and tolerances for this part'];
+export const WORK = 'Work through this sheet: make it easier to read and fix what the checker found';
+const ASK = [WORK, 'Explain the findings on this sheet', 'What do I still have to decide before this set can be used?', 'Suggest fits and tolerances for this part'];
 
 export function createChat({ S, el, api, guard, follow, setBadge, news, service }) {
-  const P = { of: null, data: null, no: '', timer: 0, log: null, box: null, foot: null, end: true, sending: false };
-  const root = () => document.querySelector('#claude');
+  const P = { of: null, data: null, no: '', timer: 0, log: null, form: null, box: null, foot: null, end: true, sending: false, draft: '' };
+  const root = () => document.querySelector('#chat');
   const at = more => `jobs/${S.job.id}/chat${more || ''}`;
-  const open = () => S.tab === 'claude';
+  const open = () => S.tab === 'chat';
   const name = t => t.replace(/\bP\d{3,}\b/g, id => S.job.model?.parts.find(p => p.id === id)?.name || id);
 
   // ------------------------------------------------------------ what it says
@@ -43,9 +44,10 @@ export function createChat({ S, el, api, guard, follow, setBadge, news, service 
         el('button', { type: 'button', class: 'pick', disabled: P.data.busy, onclick: () => decide(c.id, false) }, 'Reject')),
       !said && el('small', {}, c.part ? 'Draws this one sheet again.' : 'Draws the whole set again.'));
   }
-  const one = i => i.kind === 'change' ? change(i) : i.kind === 'claude' ? el('div', { class: 'said' }, ...rich(name(i.text))) : el('p', { class: i.kind }, i.kind === 'step' ? name(i.text) : i.text);
+  const one = i => i.kind === 'change' ? change(i) : i.kind === 'said' ? el('div', { class: 'said' }, ...rich(name(i.text))) : el('p', { class: i.kind }, i.kind === 'step' ? name(i.text) : i.text);
 
   // ------------------------------------------------------------ the panel
+  const take = d => { if (d.programs) service.P.programs = d.programs; service.P.who ||= d.who; P.data = d; };          // who has answered goes on, until the person chooses
   /** Asks the server for something and shows the conversation that it answers with. */
   const ask = (path, how) => guard(async (...a) => {
     const id = S.job.id;
@@ -54,43 +56,36 @@ export function createChat({ S, el, api, guard, follow, setBadge, news, service 
     try {
       const d = await api(at(path), how(...a));
       if (S.job?.id !== id) return;
-      P.data = d;
+      take(d);
     } finally { P.sending = false; }
     show();
     if (P.data.busy) wait();
   });
-  const post = ask('', text => json({ text, page: S.job.result.sheets[S.page]?.page }, LOCAL));
+  const post = ask('', (text, { p, model }) => json({ text, page: S.job.result.sheets[S.page]?.page, who: p.id, model }, LOCAL));
   const stop = ask('/stop', () => json({}, LOCAL));
   const fresh = ask('', () => ({ method: 'DELETE', headers: LOCAL }));
   async function send(text) {
-    if (!text.trim() || !P.data || P.data.busy) return;
+    const by = service.who();
+    if (!text.trim() || !by.p || !P.data || P.data.busy) return;
     P.end = true;
-    await post(text);
+    service.use(by);
+    await post(text, by);
     if (P.data?.busy && P.box.value === text) P.box.value = '';       // it has arrived
   }
   const check = guard(async () => { await load('?check=true'); });
 
-  function setup(title, ...rest) {
-    return el('div', { class: 'ask' }, el('h3', {}, title), ...rest, el('button', { class: 'btn', type: 'button', onclick: check }, 'Check again'));
-  }
-  function missing(c) {
-    const page = el('a', { href: 'https://code.claude.com/docs/en/setup', target: '_blank', rel: 'noopener noreferrer' }, 'how to install it');
-    return c.installed ? setup('Sign in to Claude Code first', el('p', {}, 'Claude Code is on this computer, but nobody is signed in. Open a terminal, type claude, and sign in there. Mechdraw never sees your password.'))
-      : setup('This needs Claude Code', el('p', {}, 'The chat runs through Claude Code on this computer, with your own Claude account. Install it, type claude in a terminal and sign in. Here is ', page, '.'),
-        el('p', { class: 'hint' }, 'Drawing, checking and editing work without it.'));
-  }
-  function hello() {
-    return el('div', { class: 'ask' }, el('h3', {}, 'Ask Claude about this set'),
-      el('p', {}, 'It looks at your sheets, explains what the checker found, tries other views and suggests tolerances. Nothing changes before you accept it.'),
-      el('div', { class: 'starters' }, ...ASK.map(t => el('button', { type: 'button', class: 'pick', onclick: () => send(t) }, t))),
-      el('p', { class: 'hint' }, `It runs through your own Claude Code. Your messages, pictures of the sheets, part names and sizes go to Anthropic, and ${P.data.claude.plan ? 'count towards the limits of your Claude plan' : 'are charged to the account that Claude Code uses'}.`));
-  }
+  const lacking = () => el('div', { class: 'ask' }, el('h3', {}, 'Let Claude or Codex work on this set'), ...service.missing(check));
+  const hello = p => el('div', { class: 'ask' }, el('h3', {}, `Let ${p.says} work on this set`),
+    el('p', {}, 'Say what should change, or ask. It looks at your sheets, tries other views, sections and sizes, and suggests tolerances. You see the new sheet first. Nothing changes before you accept it.'),
+    el('div', { class: 'starters' }, ...ASK.map(t => el('button', { type: 'button', class: 'pick', onclick: () => send(t) }, t))),
+    el('p', { class: 'hint' }, `${p.name} runs on this computer, signed in by you. Your messages, pictures of the sheets, part names and sizes go to ${p.maker} and ${service.charged(p)}.`));
   function frame() {
     P.log = el('div', { class: 'log', 'aria-live': 'polite', onscroll: () => { P.end = P.log.scrollHeight - P.log.scrollTop - P.log.clientHeight < 60; } });
-    P.box = el('textarea', { rows: 2, maxLength: 8000, placeholder: 'Ask, or say what should change', 'aria-label': 'Message to Claude',
+    P.box = el('textarea', { rows: 2, maxLength: 8000, placeholder: 'Ask, or say what should change', 'aria-label': 'Message',
       onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(P.box.value); } } });
     P.foot = el('div', { class: 'row' });
-    root().replaceChildren(P.log, el('form', { class: 'say', onsubmit: e => { e.preventDefault(); send(P.box.value); } }, P.box, P.foot));
+    P.form = el('form', { class: 'say', onsubmit: e => { e.preventDefault(); send(P.box.value); } }, P.box, P.foot);
+    root().replaceChildren(P.log, P.form);
   }
   /** Follows what is being written, unless the person has scrolled up to read. */
   function down() { if (P.log && P.end && P.data?.items.length) P.log.scrollTop = P.log.scrollHeight; }
@@ -106,32 +101,33 @@ export function createChat({ S, el, api, guard, follow, setBadge, news, service 
     while (P.log.children.length > all.length) P.log.lastChild.remove();
   }
   function show() {
-    const d = P.data, only = node => { P.log = null; root().replaceChildren(node); };
+    const d = P.data, have = service.P.programs, { p, model } = service.who(), only = node => { P.log = null; root().replaceChildren(node); };
     setBadge(d ? d.items.filter(i => i.kind === 'change' && i.state === 'open').length : 0);
     if (!open()) return;
     if (S.job.outdated) return only(service.old('the chat'));
-    if (!d?.claude) return only(el('p', { class: 'hint' }, P.no || 'One moment'));
-    if (!d.busy && !(d.claude.installed && d.claude.signed_in) && !d.items.length) return only(missing(d.claude));
+    if (!d || !have.length) return only(el('p', { class: 'hint' }, P.no || 'One moment'));
     if (!P.log) frame();
-    fill([...(d.items.length ? d.items.map(i => [JSON.stringify(i) + (i.kind === 'change' && d.busy), () => one(i)]) : [['hello' + d.claude.plan, hello]]),
-      ...(d.busy ? [['now ' + d.now, () => el('p', { class: 'now' }, name(d.now))]] : [])]);
+    fill([...d.items.map(i => [JSON.stringify(i) + (i.kind === 'change' && d.busy), () => one(i)]),
+      ...(d.busy ? [['now ' + d.now, () => el('p', { class: 'now' }, name(d.now))]] : !p ? [['lacking' + JSON.stringify(have), lacking]] : d.items.length ? [] : [['hello' + p.id, () => hello(p)]])]);
+    P.form.hidden = !p && !d.busy;
+    if (P.draft && p) { P.box.value = P.draft; P.draft = ''; P.box.focus(); }
     down();
-    const now = `${d.busy} ${!!d.items.length}`;
+    const now = `${d.busy} ${!!d.items.length} ${p?.id} ${model}`;
     if (P.foot.key === now) return;                      // a button that is replaced while somebody clicks on it does nothing
     P.foot.key = now;
-    P.foot.replaceChildren(d.items.length && !d.busy ? el('button', { class: 'link', type: 'button', onclick: fresh }, 'New conversation') : el('span', {}),
-      d.busy ? el('button', { class: 'btn', type: 'button', onclick: stop }, 'Stop') : el('button', { class: 'btn main' }, 'Send'));
+    P.foot.replaceChildren(...(d.busy ? [el('button', { class: 'btn', type: 'button', onclick: stop }, 'Stop')] : [service.picker('chat-who', show),
+      d.items.length > 0 && el('button', { class: 'btn quiet', type: 'button', title: 'Start a new conversation', onclick: fresh }, 'New'), el('button', { class: 'btn main' }, 'Send')].filter(Boolean)));
   }
 
   // ------------------------------------------------------------ news
-  /** While the tab is closed only the conversation is read. So nothing starts Claude Code before somebody wants it. */
-  const read = more => api(at(more || (open() ? '' : '?quiet=true')), { headers: LOCAL });
+  /** While the tab is closed, or an answer is on its way, only the conversation is read. So no program is started before somebody wants it. */
+  const read = more => api(at(more || (open() && !(P.data?.busy && service.P.programs.length) ? '' : '?quiet=true')), { headers: LOCAL });
   async function load(more) {
     const id = S.job.id;
     try {
       const d = await read(more);
       if (S.job?.id !== id) return;
-      P.data = { ...d, claude: d.claude || P.data?.claude }; P.no = '';
+      take(d); P.no = '';
     } catch (e) { if (S.job?.id !== id) return; P.data = null; P.no = e.message; }
     show();
     if (P.data?.busy) wait();
@@ -144,7 +140,7 @@ export function createChat({ S, el, api, guard, follow, setBadge, news, service 
       let d;
       try { d = await read(); } catch { return S.job?.id === id && wait(); }            // the next look may work
       if (S.job?.id !== id) return;
-      P.data = { ...d, claude: d.claude || P.data?.claude };
+      take(d);
       show();
       d.busy ? wait() : news();
     }, 500);
@@ -156,5 +152,6 @@ export function createChat({ S, el, api, guard, follow, setBadge, news, service 
     show();
     load();
   }
-  return { draw };
+  /** Puts a message into the field, for when the tab opens. The person sends it, so nothing leaves the computer unseen. */
+  return { draw, write(text) { P.draft = text; } };
 }

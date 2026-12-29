@@ -1,4 +1,4 @@
-"""The chat panel, with a script in the place of Claude Code and the real tool server."""
+"""The chat panel, with scripts in the place of Claude Code and Codex, and the real tool server."""
 import importlib
 import json
 import os
@@ -11,30 +11,29 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import ROOT
+from conftest import stand_ins
 from mechdraw.standards import Options
 from mechdraw.web import tools
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-in for Claude Code is a script with a #! line")
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-ins for the programs are scripts with a #! line")
 HERE = {"X-Mechdraw": "1"}
+BOTH = pytest.mark.parametrize("who", ["claude-code", "codex"])
 
 
 @pytest.fixture(scope="module")
 def web(tmp_path_factory):
     mp = pytest.MonkeyPatch()
     where = tmp_path_factory.mktemp("chat")
-    exe = where / "claude"                               # with the Python of the tests, whatever is first in PATH
-    exe.write_text(f"#!/bin/sh\nexec '{sys.executable}' '{ROOT / 'tests' / 'fake_claude.py'}' \"$@\"\n")
-    exe.chmod(0o755)
-    for k, v in dict(MECHDRAW_DATA=where / "jobs", MECHDRAW_CLAUDE=exe, CLAUDECODE="1", CLAUDE_CODE_SESSION_ID="outer", CLAUDE_CODE_OAUTH_TOKEN="t", XDG_CONFIG_HOME=where / "conf").items():
+    stand_ins(where, mp)
+    around = dict(CLAUDECODE="1", CLAUDE_CODE_SESSION_ID="outer", CLAUDE_CODE_OAUTH_TOKEN="t", CODEX_THREAD_ID="outer", CODEX_HOME=where / "codex-home", ANTHROPIC_API_KEY="k", CODEX_API_KEY="k", OPENAI_API_KEY="k")
+    for k, v in dict(MECHDRAW_DATA=where / "jobs", XDG_CONFIG_HOME=where / "conf", **around).items():
         mp.setenv(k, str(v))
     import mechdraw.web.app as app
     importlib.reload(app)
-    app.assistant.KNOWN["state"] = None
     with TestClient(app.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000), headers=HERE) as c:
         c.module, c.data = app, where / "jobs"
         yield c
-    app.assistant.KNOWN["state"] = None
+    app.programs.KNOWN.clear()
     mp.undo()
 
 
@@ -68,8 +67,8 @@ def job(web, first):
     web.delete(f"/api/jobs/{jid}")
 
 
-def say(web, jid, text, limit=90, page=1):
-    r = web.post(f"/api/jobs/{jid}/chat", json=dict(text=text, page=page))
+def say(web, jid, text, who="claude-code", limit=90, page=1, model=""):
+    r = web.post(f"/api/jobs/{jid}/chat", json=dict(text=text, page=page, who=who, model=model))
     assert r.status_code == 202, r.text
     end = time.time() + limit
     while time.time() < end:
@@ -84,13 +83,17 @@ def seen(web, jid, what="seen"):
     return json.loads((web.data / jid / "chat" / f"{what}.json").read_text())
 
 
-def test_a_message_and_its_answer(web, job):
-    items = say(web, job, "CALL overview\nCALL look {\"sheet\": 1, \"zone\": \"A1-B2\"}\nSAY All sheets are **fine**.")
-    assert [i["kind"] for i in items] == ["you", "step", "step", "claude"]
+@BOTH
+def test_a_message_and_its_answer(web, job, who):
+    items = say(web, job, "CALL overview\nCALL look {\"sheet\": 1, \"zone\": \"A1-B2\"}\nSAY All sheets are **fine**.", who)
+    assert [i["kind"] for i in items] == ["you", "step", "step", "said"]
     assert items[2]["text"] == "Looks at sheet 1, zone A1-B2"
     assert items[-1]["text"] == "All sheets are **fine**."
     s = seen(web, job)
-    assert "Open on the page: sheet 1" in s["text"] and "CLAUDE_CODE_OAUTH_TOKEN" in s["env"] and not {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID"} & set(s["env"])
+    assert "Open on the page: sheet 1" in s["text"] and s["which"] in who and ("from a script" in s["prompt"]) == (who == "codex")
+    # how the person signs in goes along. What another program has set for its own children does not, and neither does a key: it would be charged instead of the plan
+    assert {"CLAUDE_CODE_OAUTH_TOKEN", "CODEX_HOME"} <= set(s["env"]) and not {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"} & set(s["env"])
+    assert ("ANTHROPIC_API_KEY" in s["env"], "CODEX_API_KEY" in s["env"]) == ((False, True) if who == "claude-code" else (True, False))
     said = seen(web, job, "answers")
     assert [a["error"] for a in said] == [False, False] and said[1]["text"].startswith("PICTURE") and "material is not specified" in said[1]["text"]
 
@@ -99,16 +102,59 @@ def test_claude_gets_only_the_tools_of_mechdraw(web, job):
     say(web, job, "SAY yes")
     a = seen(web, job)["args"]
     after = lambda k: a[a.index(k) + 1]
-    assert after("--tools") == "" and after("--setting-sources") == "" and after("--allowedTools") == "mcp__mechdraw" and after("--permission-prompts") == "none"
+    assert "--model" not in a and after("--tools") == "" and after("--setting-sources") == "" and after("--allowedTools") == "mcp__mechdraw" and after("--permission-prompts") == "none"
     assert {"--strict-mcp-config", "--disable-slash-commands"} <= set(a) and "--resume" not in a
-    say(web, job, "SAY again")
+    say(web, job, "SAY again", model="opus")
     a = seen(web, job)["args"]
-    assert after("--resume") == "s1"
+    assert after("--resume") == "s1" and after("--model") == "opus"
+
+
+def test_codex_gets_only_the_tools_of_mechdraw(web, job):
+    say(web, job, "SAY yes", "codex")
+    a = seen(web, job)["args"]
+    on = dict(a[n + 1].split("=", 1) for n, q in enumerate(a) if q == "-c")
+    assert {"--ignore-user-config", "--ignore-rules"} <= set(a) and on["sandbox_mode"] == '"read-only"' and on["approval_policy"] == '"never"' and "model" not in on
+    assert {on[f"features.{f}"] for f in ("shell_tool", "unified_exec", "apps", "plugins", "hooks", "browser_use", "computer_use")} == {"false"} and on["web_search"] == '"disabled"'
+    assert [k for k in on if k.startswith("mcp_servers")] == ["mcp_servers.mechdraw"] and "required" in on["mcp_servers.mechdraw"] and "resume" not in a
+    say(web, job, "SAY again", "codex", model="gpt-a")
+    a = seen(web, job)["args"]
+    assert a[:2] == ["exec", "resume"] and a[-2:] == ["s1", "-"] and 'model="gpt-a"' in a
+
+
+def test_codex_is_stopped_when_it_does_something_else(web, job):
+    items = say(web, job, "RUN rm -rf /\nSLEEP 20\nSAY Done", "codex", limit=10)
+    assert [i["kind"] for i in items] == ["you", "error"] and "tried to run a command" in items[-1]["text"]
 
 
 def test_nothing_about_the_account_is_told(web, job):
     c = web.get(f"/api/jobs/{job}/chat").json()
-    assert c["claude"] == dict(installed=True, signed_in=True, plan=True) and "somebody" not in json.dumps(c)
+    claude, codex = c["programs"]
+    assert (claude["id"], claude["installed"], claude["signed_in"], claude["by_plan"]) == ("claude-code", True, True, True) and "opus" in [m["id"] for m in claude["models"]]
+    assert (codex["id"], codex["signed_in"], codex["by_plan"], codex["models"]) == ("codex", True, True, [dict(id="gpt-a", name="GPT A"), dict(id="gpt-b", name="GPT B")])
+    assert "somebody" not in json.dumps(c)
+
+
+def test_the_other_program_goes_on(web, job):
+    say(web, job, "SAY It has two holes")
+    items = say(web, job, "SAY Then I go on", "codex")
+    s = seen(web, job)
+    assert [i["kind"] for i in items] == ["you", "said", "note", "you", "said"] and items[2]["text"] == "Codex answers from here on"
+    assert "You: It has two holes" in s["text"] and "Person: SAY It has two holes" in s["text"] and "resume" not in s["args"]
+    say(web, job, "SAY Again", "codex")
+    s = seen(web, job)
+    assert "resume" in s["args"] and "conversation so far" not in s["text"] and web.get(f"/api/jobs/{job}/chat").json()["who"] == "codex"
+    assert say(web, job, "SAY Back")[-3]["text"] == "Claude Code answers from here on" and "--resume" not in seen(web, job)["args"]
+
+
+def test_a_conversation_from_before_there_was_a_choice(web, job):
+    f = web.data / job / "chat" / "chat.json"
+    f.parent.mkdir()
+    f.write_text(json.dumps(dict(session="s9", items=[dict(kind="you", text="Hello"), dict(kind="claude", text="Good morning")])))
+    c = web.get(f"/api/jobs/{job}/chat?quiet=true").json()
+    assert c["who"] == "claude-code" and [i["kind"] for i in c["items"]] == ["you", "said"]
+    assert [i["kind"] for i in say(web, job, "SAY yes")] == ["you", "said", "you", "said"]
+    a = seen(web, job)["args"]
+    assert a[a.index("--resume") + 1] == "s9"
 
 
 def first_part(web, jid):
@@ -123,11 +169,12 @@ def proposed(title, change):
     return "CALL propose " + json.dumps(dict(title=title, reason="Easier to read", change=change))
 
 
-def test_a_view_is_tried_proposed_accepted_and_drawn(web, job):
+@BOTH
+def test_a_view_is_tried_proposed_accepted_and_drawn(web, job, who):
     man, part = web.data / job / "out" / "manifest.json", first_part(web, job)
     before, plan = man.read_bytes(), {"views": ["top", "left"]}
     change = dict(parts={part: dict(plan=plan)})
-    items = say(web, job, "\n".join([tried(part, change), 'CALL look {"trial": true, "zone": "A1-B3"}', proposed("More views", change)]))
+    items = say(web, job, "\n".join([tried(part, change), 'CALL look {"trial": true, "zone": "A1-B3"}', proposed("More views", change)]), who)
     facts = json.loads(seen(web, job, "answers")[0]["text"].removesuffix(" PICTURE"))
     assert facts["errors"] == dict(before=0, now=0) and "left" in facts["views"] and seen(web, job, "answers")[1]["text"].startswith("PICTURE")
     card = items[-1]
@@ -158,14 +205,15 @@ def test_a_material_draws_the_whole_set_and_a_rejected_change_nothing(web, job):
     assert [i["state"] for i in web.get(f"/api/jobs/{job}/chat").json()["items"] if i["kind"] == "change"] == ["accepted", "rejected"]
 
 
-def test_a_tolerance_waits_in_the_review(web, job):
+@pytest.mark.parametrize("who, name", [("claude-code", "Claude"), ("codex", "Codex")])
+def test_a_tolerance_waits_in_the_review(web, job, who, name):
     j = web.get(f"/api/jobs/{job}").json()
     row = j["result"]["sheets"][0]
     hole = next(f["id"] for s in j["result"]["sheets"] for f in s["features"] if s["page"] == row["page"] and f["kind"] == "hole")
     given = dict(suggestions=dict(parts={row["part"]: dict(tolerances=[dict(feature=hole, type="size", value="H7", reason="A pin sits here")])}))
-    say(web, job, "CALL suggest " + json.dumps(given))
+    say(web, job, "CALL suggest " + json.dumps(given), who)
     j = web.get(f"/api/jobs/{job}").json()
-    assert [(i["value"], i["state"]) for i in j["review"]["items"]] == [("H7", "proposed")] and j["review"]["by"] == "Claude"
+    assert [(i["value"], i["state"]) for i in j["review"]["items"]] == [("H7", "proposed")] and j["review"]["by"] == name
     assert not (j["options"]["parts"].get(row["part"]) or {}).get("tolerances")
 
 
@@ -206,10 +254,12 @@ def test_a_plan_has_to_be_tried_before_it_is_proposed(web, job):
 def test_a_trial_shows_what_was_changed_by_hand(web, job):
     """Otherwise the picture on the card promises another sheet than the one that is drawn."""
     from mechdraw import edit
-    part, out = first_part(web, job), web.data / job / "out"
+    out = web.data / job / "out"
+    part = json.loads((out / "manifest.json").read_text())["sheets"][1]["part"]                # small enough for 3:1
     by_hand = dict(changes={}, added=[dict(id="new:1", kind="text", view="", at=[120, 60], lines=["WRITTEN BY HAND"])])
     edit.save(out, dict(edit.load(out), sheets={part: edit.check(by_hand)}))
-    say(web, job, tried(part, dict(parts={part: dict(plan=dict(views=["top"]))})))
+    say(web, job, tried(part, dict(parts={part: dict(plan=dict(views=["top"], scale="3:1"))})))
+    assert "ISO 5455 does not recommend it" in seen(web, job, "answers")[0]["text"]
     trial = json.loads((web.data / job / "chat" / "try" / "manifest.json").read_text())
     assert "WRITTEN BY HAND" in [w[0] for w in trial["sheets"][0]["words"]]
 
@@ -228,11 +278,10 @@ def test_a_change_whose_drawing_was_stopped(web, job):
     assert state() == ["accepted"]                       # drawn with it in another way since
 
 
-def test_a_closed_panel_does_not_start_claude_code(web, job, monkeypatch):
-    a = web.module.assistant
-    monkeypatch.setattr(a, "ready", lambda again=False: pytest.fail("Claude Code was started"))
+def test_a_closed_panel_does_not_start_a_program(web, job, monkeypatch):
+    monkeypatch.setattr(web.module.programs, "ready", lambda *a: pytest.fail("A program was started"))
     c = web.get(f"/api/jobs/{job}/chat?quiet=true").json()
-    assert c == dict(claude=None, items=[], busy=False, now="")
+    assert c == dict(programs=None, items=[], busy=False, now="", who="")
 
 
 def test_a_set_that_is_talked_about_is_kept(web, job):
@@ -255,9 +304,10 @@ def test_a_large_set_is_told_in_short():
     assert len(d["sheets"]) == 1 and len(d["parts"]) == 200 and "PART 2" in d["parts that are bought, only their names"] and len(json.dumps(d)) < 30_000
 
 
-def test_stop_ends_the_trial_drawing_too(web, job):
+@BOTH
+def test_stop_ends_the_trial_drawing_too(web, job, who):
     part = first_part(web, job)
-    web.post(f"/api/jobs/{job}/chat", json=dict(text=tried(part, dict(parts={part: dict(plan=dict(views=["top", "left"]))})), page=1))
+    web.post(f"/api/jobs/{job}/chat", json=dict(text=tried(part, dict(parts={part: dict(plan=dict(views=["top", "left"]))})), page=1, who=who))
     here = lambda: [q for q in subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout.splitlines() if job in q and "mechdraw" in q]
     end = time.time() + 20
     while not any(" draw " in q for q in here()) and time.time() < end:
@@ -269,27 +319,44 @@ def test_stop_ends_the_trial_drawing_too(web, job):
     assert not here()
 
 
-def test_trouble_is_told(web, job, monkeypatch):
-    assert say(web, job, "FAIL You have reached your limit")[-1] == dict(kind="error", text="You have reached your limit")
-    assert "sign in there" in say(web, job, "FAIL Not logged in · Please run /login")[-1]["text"]
-    assert "claude update" in say(web, job, "OLD")[-1]["text"]
-    items = say(web, job, "BLIND\nSLEEP 3\nSAY I have not seen anything")
+@pytest.mark.parametrize("who, sign_in, update", [("claude-code", "Type claude in a terminal", "claude update"), ("codex", "Type codex login in a terminal", "codex update")])
+def test_trouble_is_told(web, job, monkeypatch, who, sign_in, update):
+    tell = lambda text: say(web, job, text, who)
+    assert tell("FAIL You have reached your limit")[-1] == dict(kind="error", text="You have reached your limit")
+    assert sign_in in tell("FAIL Not logged in · Please run /login")[-1]["text"]
+    assert update in tell("OLD")[-1]["text"]
+    items = tell("BLIND\nSLEEP 3\nSAY I have not seen anything")
     assert [i["kind"] for i in items[-2:]] == ["you", "error"] and "did not start" in items[-1]["text"]         # and no answer
-    assert say(web, job, "LOST\nSAY Here again")[-1]["text"] == "Here again"             # Claude Code has deleted its copy: it is told what was said
+    assert tell("LOST\nSAY Here again")[-1]["text"] == "Here again"                      # the program has deleted its copy: it is told what was said
     assert "Person: FAIL You have reached" in seen(web, job)["text"]
+    state = lambda: next(p for p in web.get(f"/api/jobs/{job}/chat?check=true").json()["programs"] if p["id"] == who)
     monkeypatch.setenv("FAKE_SIGNED_IN", "no")
-    assert not web.get(f"/api/jobs/{job}/chat?check=true").json()["claude"]["signed_in"]
-    assert web.post(f"/api/jobs/{job}/chat", json=dict(text="Hello")).status_code == 409
-    monkeypatch.setenv("MECHDRAW_CLAUDE", "/nowhere/claude")
-    assert not web.get(f"/api/jobs/{job}/chat?check=true").json()["claude"]["installed"]
-    web.module.assistant.KNOWN["state"] = None
+    assert not state()["signed_in"]
+    r = web.post(f"/api/jobs/{job}/chat", json=dict(text="Hello", who=who))
+    assert r.status_code == 409 and sign_in in r.json()["detail"]
+    monkeypatch.setenv(web.module.PROGRAMS[who]["env"], "/nowhere/program")
+    assert not state()["installed"]
+    r = web.post(f"/api/jobs/{job}/chat", json=dict(text="Hello", who=who))
+    assert r.status_code == 409 and "is not installed" in r.json()["detail"]
+    web.module.programs.KNOWN.clear()
+
+
+def test_one_thing_at_a_time(web, job):
+    """A review and an answer would both file suggestions into the same set."""
+    assert web.post(f"/api/jobs/{job}/chat", json=dict(text="SLEEP 30\nSAY Done", page=1)).status_code == 202
+    for path, body in (("chat", dict(text="Hello")), ("review", dict(provider="codex")), ("rebuild", dict(provider="claude-code"))):
+        r = web.post(f"/api/jobs/{job}/{path}", json=body)
+        assert r.status_code == 409 and "still being written" in r.json()["detail"], path
+    assert web.get(f"/api/jobs/{job}").json()["state"] == "done"
+    assert not web.post(f"/api/jobs/{job}/chat/stop").json()["busy"]
 
 
 def test_a_new_conversation_and_wrong_requests(web, job):
     say(web, job, "SAY one")
     assert web.delete(f"/api/jobs/{job}/chat").json()["items"] == [] and not (web.data / job / "chat").exists()
-    for body in ({"text": ""}, {"text": "x" * 9000}, {"text": 5}, []):
+    for body in ({"text": ""}, {"text": "x" * 9000}, {"text": 5}, [], {"text": "Hello", "who": "claude"}):
         assert web.post(f"/api/jobs/{job}/chat", json=body).status_code == 422
+    assert web.post(f"/api/jobs/{job}/chat", json={"text": "Hello", "model": "--resume"}).status_code == 409
     assert web.post(f"/api/jobs/{job}/chat/C7", json={"accept": True}).status_code == 409
     assert web.post(f"/api/jobs/{job}/chat/C7", json={"accept": "yes"}).status_code == 422
     assert web.get(f"/api/jobs/{job}/chat/C7.png").status_code == 404

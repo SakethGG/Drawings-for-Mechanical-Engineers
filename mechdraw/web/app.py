@@ -699,36 +699,39 @@ async def apply(jid: str):
     return redraw(jid, d, options)
 
 
-# ------------------------------------------------------ the chat with Claude
+# ------------------------------------------------ the chat with Claude or Codex
 @app.get("/api/jobs/{jid}/chat", dependencies=[Depends(local)])
 def chat(jid: str, check: bool = False, quiet: bool = False):
-    """The conversation about this set, and whether Claude Code can be used. check: look again whether it is installed and signed in.
-    quiet: only the conversation, while the panel is closed. Then nothing is started."""
+    """The conversation about this set, and which programs can be used. check: look again whether they are installed and signed in.
+    quiet: only the conversation, while the panel is closed or an answer is on its way. Then nothing is started."""
     d = folder(jid)
-    return dict(claude=None if quiet else assistant.ready(check), **assistant.shown(jid, d, jid in RUNNING))
+    return dict(programs=None if quiet else programs.known(check), **assistant.shown(jid, d, jid in RUNNING))
 
 
 @app.post("/api/jobs/{jid}/chat", status_code=202, dependencies=[Depends(local)])
 async def say(jid: str, request: Request):
-    """A message: {"text": "Why is there a warning?", "page": 5}. The answer is written into the conversation while it comes."""
+    """A message: {"text": "Why is there a warning?", "page": 5, "who": "codex", "model": ""}. The answer is written into the conversation while it comes."""
     raw = await request.body()
     try:
         b = json.loads(raw) if len(raw) <= 1 << 16 else None
-        text, page = b["text"].strip(), b.get("page")
+        text, page, who, model = b["text"].strip(), b.get("page"), str(b.get("who") or "claude-code"), str(b.get("model") or "").strip()
     except (ValueError, TypeError, KeyError, AttributeError):
         raise HTTPException(422, "The request cannot be read")
+    if who not in PROGRAMS:
+        raise HTTPException(422, "Choose who shall answer")
     if not text or len(text) > assistant.LONGEST:
         raise HTTPException(422, f"Write a message of at most {assistant.LONGEST} characters")
     folder(jid)
-    have = await run_in_threadpool(assistant.ready)
-    if not have["installed"] or not have["signed_in"]:
-        raise HTTPException(409, "Claude Code is not installed on this computer" if not have["installed"] else assistant.SIGN_IN)
+    try:
+        await run_in_threadpool(programs.usable, who, model)
+    except programs.Trouble as e:
+        raise HTTPException(409, str(e))
     d = finished(jid)
     if jid in assistant.WORKING:
-        raise HTTPException(409, "Claude is still answering")
+        raise HTTPException(409, "The last answer is still being written")
     row = next((s for s in drawn(d)["sheets"] if s["page"] == page), None)
     about = f"Open on the page: sheet {page}, {row['number']}, {row['title']}" + (f", part {row['part']}" if row.get("part") else "") if row else "No sheet is open"
-    turn = assistant.WORKING[jid] = assistant.Turn(jid, d, text, about)
+    turn = assistant.WORKING[jid] = assistant.Turn(jid, d, text, about, who, model)
     t = asyncio.create_task(turn.run())
     TASKS.add(t)
     t.add_done_callback(TASKS.discard)
@@ -766,7 +769,7 @@ async def decide_change(jid: str, cid: str, request: Request):
     if not c or c["state"] not in ("open", "drawing"):   # drawing: this was stopped, since nothing is running
         raise HTTPException(409, "This change is not open any more")
     if jid in assistant.WORKING:
-        raise HTTPException(409, "Claude is still answering")
+        raise HTTPException(409, "The last answer is still being written")
     if not yes:
         assistant.mark(d, cid, "rejected")
         return status(jid)
@@ -780,7 +783,7 @@ async def decide_change(jid: str, cid: str, request: Request):
 
 @app.get("/api/jobs/{jid}/chat/{cid}.png")
 def tried_picture(jid: str, cid: str):
-    """What Claude has tried, as it would look."""
+    """What was tried in the chat, as it would look."""
     d = folder(jid)
     if not assistant.card(d, cid) or not (d / tools.CHAT / f"{cid}.png").is_file():
         raise HTTPException(404, "File not found")
