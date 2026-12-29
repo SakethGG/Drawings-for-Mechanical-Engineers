@@ -1,6 +1,6 @@
 # Mechdraw as a Mac application
 
-`Mechdraw.app` is the same program as the web page, in a window of its own. It needs no browser, no terminal, no Python and no internet. Only the AI functions go online, and only when you start them: the AI review and the rebuild test with a key, and the [chat with Claude](CHAT.md).
+`Mechdraw.app` is the same program as the web page, in a window of its own. It needs no browser, no terminal, no Python and no internet. Only the AI functions go online, and only when you start them: the AI review, the rebuild test and the [chat](CHAT.md).
 
 ## Install
 
@@ -27,7 +27,7 @@ press Open Anyway next to the message about Mechdraw. This is asked once. To avo
 
 Drawings made on the web page stay in the `data/` folder of the repository and are not in the list of the application. To remove Mechdraw, delete the application and these folders.
 
-An AI tool of your own (Claude Code, Codex) works with the application too. The page shows the command. It starts in `~/Library/Application Support/Mechdraw`, where the guide, the skill and a
+Claude Code and Codex work with the application too, inside the window (see [`CHAT.md`](CHAT.md)) or in a terminal. For a terminal the page shows the command. It starts in `~/Library/Application Support/Mechdraw`, where the guide, the skill and a
 `.venv/bin/python` lie, which is the Python inside the application.
 
 ## Build

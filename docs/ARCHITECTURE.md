@@ -61,7 +61,8 @@ and the tests all call it.
 | `tolerances.py` | Accepted tolerances: names of features, texts, and `Tolerances`, which hands each one to the text that carries the size |
 | `approval.py` | From suggestion to option: `brief`, `suggest`, `decide`, `apply`. The list lives in `review.json` next to the drawings |
 | `edit.py` | Changes by hand: the stored sheets (`base`), the list of changes (`check`, `load`, `save`), `places` to which a new size can go, `apply` |
-| `ai/providers.py` | One question to any AI model, with a schema for the answer. Claude through Anthropic's package, all others through OpenAI's |
+| `ai/providers.py` | One question to any AI model, with a schema for the answer. With a key: Claude through Anthropic's package, all others through OpenAI's. With a plan: through `programs.py` |
+| `ai/programs.py` | Claude Code and Codex, the programs that a person has signed in to: finds them, says whether they can be used, starts them without their own tools, for one question (`ask`) or a message of the chat (`talk`) |
 | `ai/agents.py` | The four agents of a review and the order in which they work |
 | `rebuild.py` | The rebuild test: numbers printed on a sheet, steps written with them, the solid they give, and its comparison with the model. The results live in `rebuild.json` next to the drawings |
 | `ai/rebuilder.py` | An AI model as the reader of that test |
@@ -69,10 +70,10 @@ and the tests all call it.
 | `web/app.py`, `web/worker.py` | FastAPI server and the process that reads an upload |
 | `web/editor.py` | What the editor on the page asks for: a sheet as separate pieces, and the same after a change that is only tried |
 | `web/keys.py` | API keys of the person who runs the server |
-| `web/assistant.py` | The chat: runs the person's own Claude Code, one process for each message, and keeps the conversation |
-| `web/tools.py` | The seven tools that Claude gets there, as a server for the Model Context Protocol. What a proposed change may hold, and what it does in words |
+| `web/assistant.py` | The chat: runs Claude Code or Codex, one process for each message, reads what they report and keeps the conversation |
+| `web/tools.py` | The seven tools that they get there, as a server for the Model Context Protocol. What a proposed change may hold, and what it does in words |
 | `desktop.py` | The application: the same server and page in a window of their own, see [`APP.md`](APP.md) |
-| `web/static/` | The page. Plain JavaScript modules, three.js for the 3D view, no build step. `edit.js` is the editor, `review.js` the AI review, `rebuild.js` the rebuild test, `service.js` the choice of a service or tool for both, `chat.js` the chat |
+| `web/static/` | The page. Plain JavaScript modules, three.js for the 3D view, no build step. `edit.js` is the editor, `review.js` the AI review, `rebuild.js` the rebuild test, `chat.js` the chat, `service.js` who does it, for all three |
 
 ## Things worth knowing
 
@@ -106,6 +107,9 @@ and the tests all call it.
 - **Two layers.** `sheets.json.gz` holds the sheets as they were generated, `edits.json` what a person has changed. `pipeline.publish` lays one over the other,
   checks, and writes the files. `pipeline.rewrite` does it again without the model and writes only the sheets that differ. While it writes, a file named
   `unfinished` lies in the folder: if it is still there at the next start, all sheets are written.
+- **A program of somebody else.** `ai/programs.py` knows the command lines and the output of Claude Code and Codex. Both change often. `tests/fake_programs.py` plays them as they were at
+  versions 2.1.353 and 0.167.1. When a new version stops working, compare it with this file first. Settings that switch tools off must be tried with the real program: an unknown
+  setting of Codex is ignored without a word.
 - **The kernel can crash.** OCC can hang or end the process on bad geometry. `jobs.run_many` runs each call in a child process
   and returns a faceted fallback or an error. OCC's own parallel meshing deadlocks after a fork, so it stays off.
 - **Two ways to start a child.** Linux forks one for every call. Windows and macOS cannot do that, so there a few helper

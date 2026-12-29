@@ -95,10 +95,10 @@ These are environment variables.
 | `MECHDRAW_DATA` | `data/` in the repository | Uploads and results |
 | `MECHDRAW_MAX_MB` | `300` | Largest upload |
 | `MECHDRAW_KEEP_HOURS` | `168` | Jobs are deleted this long after their last change. `inf`: never |
-| `MECHDRAW_WORK` | the repository | The folder in which an AI tool of your own is started, see [`AI_REVIEW.md`](AI_REVIEW.md) |
+| `MECHDRAW_WORK` | the repository | The folder in which the commands for a terminal start an AI tool, see [`AI_REVIEW.md`](AI_REVIEW.md) |
 | `MECHDRAW_JOBS` | `1` | Jobs that run at the same time. Each one already uses several cores |
 | `MECHDRAW_READ_SECONDS` | `600` | Time limit for reading a file |
 | `MECHDRAW_DRAW_SECONDS` | `3600` | Time limit for drawing a set |
 | `MECHDRAW_REVIEW_SECONDS` | `7200` | Time limit for an AI review or a rebuild test |
 | `MECHDRAW_CHAT_SECONDS` | `1800` | Time limit for one answer in the chat |
-| `MECHDRAW_CLAUDE` | found by itself | The path of Claude Code for the [chat](CHAT.md) |
+| `MECHDRAW_CLAUDE`, `MECHDRAW_CODEX` | found by itself | The path of Claude Code and of Codex, see [`CHAT.md`](CHAT.md) |

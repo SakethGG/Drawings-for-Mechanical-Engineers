@@ -3,7 +3,7 @@
 Give it a CAD assembly. Get back the complete drawing set: assembly drawing, exploded views with balloons, parts list, and
 a dimensioned sheet for every made part. As PDF, DXF and SVG, checked by a program and ready for a person to review.
 
-![Web interface](docs/images/web.png)
+![The web page with a set of drawings. In the chat, Codex proposes an enlarged detail and shows the new sheet](docs/images/web.png)
 
 | Detail sheet | Exploded view |
 | --- | --- |
@@ -95,13 +95,15 @@ Creo or CATIA files cannot be read directly.
 - **Edit it on the page.** Move, reword, remove and add dimensions, notes and texts, change the title block, revisions and parts
   list, or choose other views. The checks run again while you work. See [`docs/EDITING.md`](docs/EDITING.md).
 - **Let an AI model review it.** It improves the views, suggests tolerances with a reason for each, and lists what only you can
-  decide. Use an API key, or a tool of your own such as Claude Code or Codex. See [`docs/AI_REVIEW.md`](docs/AI_REVIEW.md).
-- **Ask Claude about it.** A chat next to the sheets explains findings, tries other views and suggests fits, through the Claude Code
-  on your computer. Nothing changes before you accept it. See [`docs/CHAT.md`](docs/CHAT.md).
+  decide. See [`docs/AI_REVIEW.md`](docs/AI_REVIEW.md).
+- **Let Claude or Codex work on it.** In a chat next to the sheets they improve a sheet, explain findings and suggest fits. You see
+  the new sheet first, and nothing changes before you accept it. See [`docs/CHAT.md`](docs/CHAT.md).
 - **Test it by rebuilding.** An AI model that sees only a detail sheet builds the part again, and the result is compared with
   your model. A difference shows that the sheet lacks something. See [`docs/REBUILD.md`](docs/REBUILD.md).
 
-The last three are optional, and the only parts that send anything over the internet.
+The last three are optional, and the only parts that send anything over the internet. **They need no API key**: with a Claude or ChatGPT
+plan, Claude Code or Codex on your computer does the work. The review and the rebuild test also run with an API key, or with a model on
+your own computer (Ollama).
 
 ## What it does not do
 
@@ -127,7 +129,7 @@ is a skill: [`.claude/skills/cad-drawings/SKILL.md`](.claude/skills/cad-drawings
 | [`docs/PLAN_OVERRIDES.md`](docs/PLAN_OVERRIDES.md) | How to change views, sections, details, datums, origins and single dimensions of a sheet, and how to add flag notes |
 | [`docs/EDITING.md`](docs/EDITING.md) | Changes by hand on a finished set |
 | [`docs/AI_REVIEW.md`](docs/AI_REVIEW.md) | The AI review, and how suggestions are accepted |
-| [`docs/CHAT.md`](docs/CHAT.md) | The chat with Claude: what it can do, and what leaves your computer |
+| [`docs/CHAT.md`](docs/CHAT.md) | The chat with Claude or Codex: how to set it up, what they can do, and what leaves your computer |
 | [`docs/REBUILD.md`](docs/REBUILD.md) | The rebuild test |
 | [`docs/APP.md`](docs/APP.md) | The Mac application |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How the code works |

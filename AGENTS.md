@@ -38,7 +38,7 @@ the same `.venv` and open the web page. If `.venv` is there already, use it. No 
 | `python -m mechdraw brief OUT [P003]` | What you need to know to choose views and tolerances: parts, features with their ids, neighbours, choices |
 | `python -m mechdraw suggest OUT FILE` | File your suggestions. They are checked and wait for the person. Nothing is printed by this |
 | `python -m mechdraw approve OUT T1 T4=k5 -c options.json` | Write what **the person** has accepted into the options. Without ids: show the list |
-| `python -m mechdraw review FILE.step -o OUT` | The same review by a model with an API key. See [`docs/AI_REVIEW.md`](docs/AI_REVIEW.md) |
+| `python -m mechdraw review FILE.step -o OUT` | The same review by another model: `--provider claude-code` or `codex` with the plan of the person, or a service with a key. See [`docs/AI_REVIEW.md`](docs/AI_REVIEW.md) |
 | `python -m mechdraw serve` | Web interface on http://127.0.0.1:8000 |
 
 Exit codes of `draw`: `0` clean, `1` drawn but with errors to fix, `2` could not be drawn (the reason is on the last line).

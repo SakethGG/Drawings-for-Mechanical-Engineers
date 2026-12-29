@@ -8,7 +8,7 @@ A drawing is complete when somebody who has never seen the part can make it. The
 3. **The program builds the steps** and compares the solid with the model: volume, and the distance between the two surfaces.
 4. **The same part, or not.** If not, the result names the places: "The hole Ø9 along z at x 12, y 12: it was built 1 mm away".
 
-The reader can be any AI model with a key, an agent such as Claude Code or Codex, or a person.
+The reader can be an AI model, through your Claude or ChatGPT plan or with an API key, an agent in a terminal, or a person.
 
 ## What the result means
 
@@ -34,17 +34,21 @@ A sheet with the note "Limited-dimension drawing" leaves shapes to the CAD model
 
 Draw a set and open the tab **Rebuild test** next to the sheets.
 
-- **With an API key**: choose the service and the model, start. Tick "Do this after every drawing, before the sheets are shown", and each new set is tested before you
-  see it. Sheets that passed and have not changed are not tested again.
-- **With your own AI tool**: "Prepare the sheets" writes them into a folder outside of the project, where the tool finds nothing else about the parts. Paste the command, wait until
+- **With your Claude or ChatGPT plan**: no API key. Install Claude Code or Codex and sign in once, see [`CHAT.md`](CHAT.md). Then choose who does it and start.
+- **With an API key**: choose the service and the model, start.
+- **In a terminal**: "Prepare the sheets" writes them into a folder outside of the project, where the tool finds nothing else about the parts. Paste the command, wait until
   the page says that parts have been built, and press "Compare with the model".
+
+With a plan or a key, tick "Do this after every drawing, before the sheets are shown", and each new set is tested before you see it. Sheets that passed and have not
+changed are not tested again.
 
 Each thumbnail then shows "Same part" or "Differs". The [AI review](AI_REVIEW.md) gets the differences and can change the views.
 
 ## On the command line
 
 ```bash
-python -m mechdraw rebuild FILE.step -o OUT --provider claude          # key from ANTHROPIC_API_KEY. Providers as for `review`
+python -m mechdraw rebuild FILE.step -o OUT --provider codex           # with your ChatGPT plan. With a Claude plan: claude-code
+python -m mechdraw rebuild FILE.step -o OUT --provider claude          # key from ANTHROPIC_API_KEY. Other providers as for `review`
 python -m mechdraw rebuild FILE.step -o OUT --part P003 --part P004    # only these
 python -m mechdraw rebuild FILE.step -o OUT --hand-out DIR             # no model: one folder for each part, for a reader of your own
 python -m mechdraw try DIR/P003                                        # for the reader: builds recipe.json, draws it as mine.png, says nothing about the real part
@@ -61,7 +65,8 @@ printed, which step cannot be built, and pictures of its own solid. It can corre
 where it was wrong. If the result differs from the model, a second reading starts from nothing. If that one differs too, the better of the two is shown.
 A set with *n* made parts takes 2*n* to 10*n* requests. Pictures of the detail sheets and the words on them go to the service, the STEP file does not.
 
-An agent of your own can open files, so there the test rests on its honesty: the task forbids it to look for the model. Give it the folder and nothing else.
+With a plan or a key the model has no tools, so it sees nothing but the sheet. An agent in a terminal can open files, so there the test rests on its honesty: the task
+forbids it to look for the model. Give it the folder and nothing else.
 
 ## The steps
 
