@@ -5,19 +5,27 @@ Everything that belongs to the person lies in home(), never inside the applicati
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+import platform
 import shlex
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
+from . import children
+
+if sys.platform == "win32":
+    from . import windows
+
 ROOT = Path(__file__).resolve().parents[1]               # the sources, also inside the application
 PORTS = range(47800, 47820)                              # one of these if possible: the page remembers settings per address, and the port is a part of that
-MAC = sys.platform == "darwin"
+MAC, WINDOWS = sys.platform == "darwin", sys.platform == "win32"
 FOR_AI = ("AGENTS.md", "CLAUDE.md", "docs", ".claude/skills")      # what an AI tool of the person's own reads, see docs/AI_REVIEW.md
 QUESTION = "Mechdraw is still drawing, or there are changes that are not saved. Quit all the same?"
 STARTING = """<!DOCTYPE html><meta charset="utf-8"><title>Mechdraw</title><style>body { margin: 0; height: 100vh; display: grid; place-content: center; text-align: center;
@@ -31,7 +39,7 @@ def home():
         return Path(os.environ["MECHDRAW_HOME"]).resolve()
     if MAC:
         return Path.home() / "Library" / "Application Support" / "Mechdraw"
-    if os.name == "nt":
+    if WINDOWS:
         return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Mechdraw"
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "mechdraw"
 
@@ -48,12 +56,19 @@ def furnish(where):
         src, dst = ROOT / name, where / name
         if src.is_dir():
             shutil.rmtree(dst, ignore_errors=True)
-            shutil.copytree(src, dst)
+            shutil.copytree(src, dst, dirs_exist_ok=True)          # Windows does not delete what somebody has open
         elif src.is_file():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
-    if os.name != "nt":
-        python = where / ".venv" / "bin" / "python"
+    env = where / ".venv"
+    if WINDOWS:                                          # an environment as python -m venv makes it: a terminal there starts no scripts without their ending
+        made_by = lambda: (env / "pyvenv.cfg").read_text(encoding="utf-8").splitlines()
+        if not (env / "pyvenv.cfg").is_file() or not {f"home = {Path(sys.executable).parent}", f"version = {platform.python_version()}"} <= set(made_by()):
+            r = children.run([sys.executable, "-m", "venv", "--clear", "--without-pip", "--system-site-packages", str(env)], 120, stdin=subprocess.DEVNULL)
+            if r.returncode:
+                raise OSError(r.stderr.strip() or r.stdout.strip())
+    else:
+        python = env / "bin" / "python"
         python.parent.mkdir(parents=True, exist_ok=True)
         python.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n', encoding="utf-8")
         python.chmod(0o755)
@@ -171,6 +186,9 @@ class Check:
         raise TimeoutError(f"Not reached in {seconds} s: {test}")
 
     def picture(self, window, name):
+        if WINDOWS:
+            time.sleep(0.8)
+            windows.picture(window, self.folder / f"{name}.png")
         if not MAC:
             return
         import AppKit
@@ -198,6 +216,8 @@ class Check:
         if MAC:                                          # on top, on every desktop, because the page pauses while it cannot be seen, and not to be clicked by accident
             from PyObjCTools import AppHelper
             AppHelper.callAfter(lambda: (window.native.setCollectionBehavior_(1 | 1 << 8), window.native.setLevel_(3), window.native.setIgnoresMouseEvents_(True), window.native.orderFrontRegardless()))
+        if WINDOWS:
+            windows.in_front(window)
         try:
             self.until(window, shown("#upload") + " && document.querySelector('#examples button')", 60)
             if window.run_js("localStorage.length"):
@@ -234,16 +254,29 @@ class Check:
 
 def main(check=None):
     where = home()
+    if WINDOWS and not check and not windows.only_one():
+        return 0
     where.mkdir(parents=True, exist_ok=True)
     log = log_file(where)
     log.parent.mkdir(parents=True, exist_ok=True)
     if log.is_file() and log.stat().st_size > 1 << 20:
-        log.replace(log.with_suffix(".old.log"))
+        with contextlib.suppress(OSError):               # Windows: another one writes into it
+            log.replace(log.with_suffix(".old.log"))
     logging.basicConfig(filename=log, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     for k, v in dict(MECHDRAW_DATA=where / "data", MECHDRAW_WORK=where, MECHDRAW_KEEP_HOURS="inf").items():
         os.environ[k] = str(v)                           # web/app.py reads them when it is imported
+    if sys.flags.isolated:                               # in the application: what somebody has set for another Python is not for the programs that this one starts
+        for k in [k for k in os.environ if k.startswith("PYTHON")]:
+            del os.environ[k]
+        os.environ["PYTHONNOUSERSITE"] = "1"
 
+    if WINDOWS and not windows.can_show_pages():
+        logging.error("WebView2 is missing")
+        if windows.tell("Mechdraw needs WebView2 to show its window. It is a free part of Windows from Microsoft, and it is missing on this computer.\n\n"
+                        "Press OK to open the page of Microsoft where you can download it. Start Mechdraw again when it is installed.", True):
+            os.startfile(windows.GET_WEBVIEW2)
+        return 1
     import webview
 
     from . import __version__
@@ -251,7 +284,7 @@ def main(check=None):
     service = Service()
     screen = webview.screens[0] if webview.screens else None
     wide, high = (min(1440, screen.width - 60), min(920, screen.height - 100)) if screen else (1440, 920)
-    window = webview.create_window("Mechdraw", html=STARTING % ("Mechdraw", "Starting…"), width=wide, height=high, min_size=(1000, 640), background_color="#E8EEF3", text_select=True)
+    window = webview.create_window("Mechdraw", html=STARTING % ("Mechdraw", "Starting…"), width=wide, height=high, min_size=(min(1000, wide), min(640, high)), background_color="#E8EEF3", text_select=True)
     face = Window(window)
 
     def closing():
@@ -259,7 +292,10 @@ def main(check=None):
 
     def run():
         try:
-            furnish(where)
+            try:
+                furnish(where)
+            except OSError:                              # the page works without it
+                logging.exception("The folder for AI tools could not be renewed")
             url = service.start()
             service.app.WINDOW = face
             logging.info("The page is at %s", url)
@@ -273,13 +309,22 @@ def main(check=None):
         apart()
     if MAC:                                              # opens where it was closed, in the same size
         window.events.before_show += lambda: (window.native.setFrameUsingName_("Mechdraw"), window.native.setFrameAutosaveName_("Mechdraw"))
+    if WINDOWS and not check:
+        windows.keep_place(window, where / "window" / "place.json")
     window.events.closing += closing
     at_quit(service.stop)
     webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
-    webview.start(run, private_mode=False, storage_path=str((check.folder if check else where) / "window"), localization={"global.quitConfirmation": QUESTION}, debug=bool(os.environ.get("MECHDRAW_DEBUG")))
+    webview.start(run, private_mode=False, storage_path=str((check.folder if check else where) / "window"), localization={"global.quitConfirmation": QUESTION}, debug=bool(os.environ.get("MECHDRAW_DEBUG")),
+                  **(dict(icon=str(ROOT / "packaging" / "icon.ico")) if WINDOWS else {}))
     service.stop()
     return 0 if not check or check.report["ok"] else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main(Check(sys.argv[2]) if sys.argv[1:2] == ["--check"] and len(sys.argv) == 3 else None))
+    try:
+        sys.exit(main(Check(sys.argv[2]) if sys.argv[1:2] == ["--check"] and len(sys.argv) == 3 else None))
+    except Exception as e:                               # before there is a window that could show it
+        logging.exception("Mechdraw could not start")
+        if WINDOWS:
+            windows.tell(f"Mechdraw could not start.\n\n{type(e).__name__}: {e}\n\nDetails are in {log_file(home())}")
+        raise
