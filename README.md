@@ -11,19 +11,31 @@ a dimensioned sheet for every made part. As PDF, DXF and SVG, checked by a progr
 
 ## Start
 
-**On a Mac with an Apple processor** (macOS 14 or later) the application is the easiest way. It needs neither Python nor a browser.
-
-1. Download the file that ends in `.dmg` from the [latest release](https://github.com/SakethGG/Drawings-for-Mechanical-Engineers/releases/latest).
-2. Open it and drag Mechdraw to Applications.
-3. Start it. macOS blocks the first start, because the application has no paid Apple certificate. Open System Settings,
-   *Privacy & Security*, and choose *Open Anyway*. More in [`docs/APP.md`](docs/APP.md).
-
-**On all other computers, or to work with the sources:** on [the GitHub page](https://github.com/SakethGG/Drawings-for-Mechanical-Engineers) press
-**Code**, then **Download ZIP**, and unpack the file. Or run `git clone https://github.com/SakethGG/Drawings-for-Mechanical-Engineers.git`.
-Then follow the steps for your computer. You need no Docker. The first start installs everything into this folder and takes a few
-minutes (internet connection, about 600 MB). After that it takes seconds.
+The application is the easiest way. It needs neither Python nor a browser. Download it from the
+[latest release](https://github.com/SakethGG/Drawings-for-Mechanical-Engineers/releases/latest). More about it is in [`docs/APP.md`](docs/APP.md).
 
 **Windows 10 or 11**
+
+1. Download the file that ends in `windows.exe` and open it. If your browser warns you about it, choose to keep it.
+2. Windows says that it protected your PC, because the file has no paid certificate. Choose *More info*, then *Run anyway*.
+3. Click through the setup. After that Mechdraw is in the Start menu.
+
+**Mac with an Apple processor** (macOS 14 or later)
+
+1. Download the file that ends in `.dmg`, open it and drag Mechdraw to Applications.
+2. Start it. macOS blocks the first start, because the application has no paid Apple certificate. Open System Settings,
+   *Privacy & Security*, and choose *Open Anyway*.
+
+### In the browser
+
+This works on Linux and on Macs with an Intel processor too, and it is the way to work with the sources.
+On [the GitHub page](https://github.com/SakethGG/Drawings-for-Mechanical-Engineers) press
+**Code**, then **Download ZIP**, and unpack the file. Or run `git clone https://github.com/SakethGG/Drawings-for-Mechanical-Engineers.git`.
+Then follow the steps for your computer. You need no Docker. The first start installs everything into this folder and takes a few
+minutes (internet connection, about 600 MB). After that it takes seconds. It needs Python 3.11, 3.12, 3.13 or 3.14 (64-bit).
+**Python 3.15 does not work yet**: the geometry library is not available for it.
+
+**Windows**
 
 1. Double-click `Start-Windows.bat`. If Windows warns you, choose *More info* and *Run anyway*, or *Run*.
 2. If it asks for Python, type `Y` and press Enter. It then keeps its own copy of Python in this folder.
@@ -40,17 +52,16 @@ it again.
 
 **Linux**: run `python3 start.py` in this folder.
 
-On the page, drop a STEP file, choose the sheet size and the other options, and press **Generate drawings**. A switch above that
+### The first drawing
+
+Drop a STEP file on the page, choose the sheet size and the other options, and press **Generate drawings**. A switch above that
 button lets an AI agent [test the sheets](docs/REBUILD.md) right after. It is off until you turn it on. Two examples are on the
 start page. It also lists **your drawings**, to open or delete them.
-
-Mechdraw needs Python 3.11, 3.12, 3.13 or 3.14 (64-bit). **Python 3.15 does not work yet**: the geometry library is not
-available for it.
 
 | Tested | How |
 | --- | --- |
 | Linux | Python 3.11, 3.13 and 3.14, all tests |
-| Windows | Python 3.13 and all packages for Windows, run in Wine, a Windows emulator: first start, web page, drawings, all tests. Not yet on a real Windows PC |
+| Windows | The application and its setup on Windows 11 (with an ARM processor), Windows Server 2022 and 2025. `Start-Windows.bat` and all tests with Python 3.11, 3.13 and 3.14 on Windows Server 2025. All of this on computers of GitHub, [after every change](https://github.com/SakethGG/Drawings-for-Mechanical-Engineers/actions/workflows/windows.yml) |
 | Mac | Python 3.13 on an Apple processor, all tests, and the application. Not tested on a Mac with an Intel processor |
 
 ### By hand
@@ -139,7 +150,7 @@ is a skill: [`.claude/skills/cad-drawings/SKILL.md`](.claude/skills/cad-drawings
 | [`docs/AI_REVIEW.md`](docs/AI_REVIEW.md) | The AI review, and how suggestions are accepted |
 | [`docs/CHAT.md`](docs/CHAT.md) | The chat with Claude or Codex: how to set it up, what they can do, and what leaves your computer |
 | [`docs/REBUILD.md`](docs/REBUILD.md) | The rebuild test |
-| [`docs/APP.md`](docs/APP.md) | The Mac application |
+| [`docs/APP.md`](docs/APP.md) | The applications for Mac and Windows |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How the code works |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | What is planned |
 
@@ -147,7 +158,7 @@ is a skill: [`.claude/skills/cad-drawings/SKILL.md`](.claude/skills/cad-drawings
 
 It listens only on your own computer. There is no login, so put your own access control in front of it before you make it
 reachable for others. Uploads and results stay in `data/` and are deleted a week after their last
-change. The settings are in [`docs/OPTIONS.md`](docs/OPTIONS.md). The Mac application keeps everything until you delete it.
+change. The settings are in [`docs/OPTIONS.md`](docs/OPTIONS.md). The applications keep everything until you delete it.
 
 ## Tests
 

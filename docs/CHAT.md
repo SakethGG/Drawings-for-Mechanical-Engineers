@@ -58,6 +58,7 @@ The chat answers only on the computer that runs Mechdraw, not to others in the n
 | A message about a limit | It comes from the program: the limit of your plan has been reached. It says when it ends. Until then you can let the other program go on |
 | Draw this set again first | The set comes from an older version of Mechdraw. "Draw it again" keeps your options |
 
-This was built and tried on a Mac. On Windows it should work in the same way, but nobody has tested it there.
+This was built on a Mac and tried there with real conversations. On Windows the tests hold the conversations with scripts that stand in for the two programs. The real programs were tried up to the
+point where somebody has to be signed in: Mechdraw finds them, and they start with its tools.
 
 How it is built: [`ARCHITECTURE.md`](ARCHITECTURE.md), `ai/programs.py`, `web/assistant.py` and `web/tools.py`.
