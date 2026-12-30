@@ -9,6 +9,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
 WINDOWS = sys.platform == "win32"
 
@@ -40,7 +41,19 @@ class _Job:
         self.k, self.job = _job(pid)
 
     def end(self):
+        """Comes back when nothing of it runs any more. Its files and its folder are free a moment later, see files.take_away."""
         self.k.TerminateJobObject(self.job, 1)
+        for _ in range(200):
+            if not self.left():
+                break
+            time.sleep(0.01)
+
+    def left(self):
+        """How many programs are in it."""
+        import ctypes
+        count = (ctypes.c_uint32 * 12)()                 # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, 48 bytes
+        self.k.QueryInformationJobObject(self.job, 1, count, ctypes.sizeof(count), None)
+        return count[10]                                 # ActiveProcesses
 
     def __del__(self):
         self.k.CloseHandle(self.job)

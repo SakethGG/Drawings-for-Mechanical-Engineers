@@ -34,7 +34,7 @@ from .. import __version__, approval, children, edit, rebuild
 from ..ai import programs
 from ..ai.programs import PROGRAMS
 from ..ai.providers import OWN_ADDRESS, PROVIDERS, AIError, connect
-from ..files import put_in_place
+from ..files import put_in_place, take_away
 from ..standards import ANSI_SERIES, DENSITY, ISO_SERIES, SCALES, SHEETS, Options, scale_text
 from . import assistant, keys, tools
 
@@ -58,6 +58,7 @@ PROGRESS = re.compile(r"\s*(\d+)%\s+(.*)")
 SLOTS = asyncio.Semaphore(int(os.environ.get("MECHDRAW_JOBS", "1")))
 RUNNING: dict[str, asyncio.subprocess.Process | None] = {}
 CANCELLED: set[str] = set()
+GONE: set[str] = set()                                   # deleted by the person
 TASKS: set = set()
 LOCK = threading.Lock()                                  # one thread at a time in the job.json files
 
@@ -190,7 +191,7 @@ async def run(jid, kind, ai=None):
         RUNNING.pop(jid, None)
         stopped = jid in CANCELLED
         CANCELLED.discard(jid)
-        if not (d / "job.json").exists():                # deleted while it ran: Windows keeps files that are in use
+        if jid in GONE:                                  # deleted while it ran
             remove(d)
         elif then and not stopped:
             start(jid, "rebuild", then)
@@ -202,8 +203,8 @@ def readers_of(jid):
 
 
 def remove(d):
-    shutil.rmtree(d, ignore_errors=True)
-    shutil.rmtree(readers_of(d.name), ignore_errors=True)
+    take_away(d)
+    take_away(readers_of(d.name))
 
 
 def start(jid, kind, ai=None):
@@ -421,11 +422,13 @@ def cancel(jid: str):
 @app.delete("/api/jobs/{jid}", status_code=204)
 def delete(jid: str):
     d = folder(jid)
+    GONE.add(jid)
     if jid in RUNNING:
         CANCELLED.add(jid)
         kill(RUNNING.get(jid))
     assistant.drop(jid)
-    (d / "job.json").unlink(missing_ok=True)
+    with LOCK:                                           # nobody changes it from now on, see save
+        take_away(d / "job.json")
     remove(d)
 
 
@@ -793,7 +796,7 @@ def forget_chat(jid: str):
     d = folder(jid)
     if jid in assistant.WORKING or jid in RUNNING:
         raise HTTPException(409, "Wait until this is finished")
-    shutil.rmtree(d / tools.CHAT, ignore_errors=True)
+    take_away(d / tools.CHAT)
     return chat(jid)
 
 

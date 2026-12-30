@@ -4,6 +4,7 @@ import importlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from conftest import ROOT
 from mechdraw import desktop
-from mechdraw.files import put_in_place
+from mechdraw.files import put_in_place, take_away
 
 LOCAL = {"X-Mechdraw": "1"}
 
@@ -149,6 +150,17 @@ def test_a_file_is_replaced_while_somebody_reads_it(tmp_path, monkeypatch):
     tries.clear()
     with pytest.raises(PermissionError):
         put_in_place(old, new)
+
+
+def test_a_folder_that_is_still_held_is_deleted_a_moment_later(tmp_path, monkeypatch):
+    folder, file, real, tries = tmp_path / "job", tmp_path / "file", shutil.rmtree, []
+    (folder / "chat").mkdir(parents=True)
+    file.write_text("x")
+    monkeypatch.setattr(shutil, "rmtree", lambda p, **k: tries.append(p) if len(tries) < 3 else real(p, **k))
+    for p in (folder, file, tmp_path / "nothing"):
+        take_away(p)
+        assert not p.exists()
+    assert len(tries) == 3
 
 
 def test_the_server_inside(tmp_path):

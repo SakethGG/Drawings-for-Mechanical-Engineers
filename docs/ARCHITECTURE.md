@@ -68,7 +68,7 @@ and the tests all call it.
 | `ai/rebuilder.py` | An AI model as the reader of that test |
 | `jobs.py` | `run_many`: runs kernel calls in child processes with a time limit. `Workers`: processes that draw whole sheets |
 | `children.py` | How other programs are started and ended: without a window of their own, and together with everything that they have started |
-| `files.py` | `put_in_place`: replaces a file in one step, also when somebody is reading it, which Windows does not like |
+| `files.py` | Replaces a file in one step (`put_in_place`) and deletes files and folders (`take_away`), also while somebody uses them, which Windows does not like |
 | `web/app.py`, `web/worker.py` | FastAPI server and the process that reads an upload |
 | `web/editor.py` | What the editor on the page asks for: a sheet as separate pieces, and the same after a change that is only tried |
 | `web/keys.py` | API keys of the person who runs the server |

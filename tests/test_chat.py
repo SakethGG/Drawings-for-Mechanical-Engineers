@@ -383,7 +383,11 @@ def test_only_this_computer(web, job):
         assert getattr(web, method)(f"/api/jobs/{job}/{path}", headers={"X-Mechdraw": "0"}).status_code == 403
 
 
-def test_deleting_a_job_ends_its_chat(web, job):
+@pytest.mark.parametrize("held", [False, True], ids=["", "that holds the folder"])
+def test_deleting_a_job_ends_its_chat(web, job, held, monkeypatch):
+    if held:                                             # Windows refuses to delete the folder in which a program works
+        real = web.module.take_away
+        monkeypatch.setattr(web.module, "take_away", lambda p: None if p.name == job else real(p))
     web.post(f"/api/jobs/{job}/chat", json=dict(text="SLEEP 30", page=1))
     web.delete(f"/api/jobs/{job}")
     end = time.time() + 10

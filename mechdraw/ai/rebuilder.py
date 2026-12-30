@@ -8,7 +8,6 @@ a finding about the sheet, for a person or the view planner to look at.
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -16,6 +15,7 @@ from pathlib import Path
 
 from .. import jobs, rebuild
 from ..approval import plain
+from ..files import take_away
 from .agents import ASK_AT_ONCE, TEXT, arr, obj, one
 from .providers import AIError
 
@@ -118,4 +118,4 @@ class Rebuild:
                 raise AIError(next(iter(problems.values())))
             return self.results, {self.rows[p]["number"]: e for p, e in problems.items()}
         finally:
-            shutil.rmtree(self.scratch, ignore_errors=True)
+            take_away(self.scratch)

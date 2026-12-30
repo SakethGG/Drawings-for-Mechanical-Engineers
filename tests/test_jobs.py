@@ -12,6 +12,7 @@ from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
 from conftest import ROOT
 from mechdraw import children, jobs
+from mechdraw.files import take_away
 from mechdraw.loader import _signature, bbox
 from mechdraw.raster import matrix
 from solids import plate
@@ -112,11 +113,16 @@ def alive(pid):
 ONE_MORE = "import subprocess, sys, time\np = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\nprint(p.pid, flush=True)\n"
 
 
-def test_a_program_ends_with_all_that_it_has_started():
-    p = children.hold(subprocess.Popen([sys.executable, "-c", ONE_MORE + "time.sleep(60)"], stdout=subprocess.PIPE, text=True, **children.apart()))
+def test_a_program_ends_with_all_that_it_has_started(tmp_path):
+    here = tmp_path / "here"
+    here.mkdir()
+    p = children.hold(subprocess.Popen([sys.executable, "-c", ONE_MORE + "time.sleep(60)"], cwd=here, stdout=subprocess.PIPE, text=True, **children.apart()))
     second = int(p.stdout.readline())
     assert alive(p.pid) and alive(second)
+    t = time.time()
     children.end(p)
+    take_away(here)                                      # Windows refuses this as long as one of them is there
+    assert not here.exists() and time.time() - t < 3
     p.communicate(timeout=10)
     end = time.time() + 10
     while alive(second) and time.time() < end:

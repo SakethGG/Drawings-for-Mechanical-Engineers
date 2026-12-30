@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import approval, rebuild
+from ..files import take_away
 from ..limits import GENERAL_NAMES
 from ..review import look
 from ..standards import Options
@@ -431,7 +432,7 @@ class Review:
             approval.save(self.out, review)
             return review
         finally:
-            shutil.rmtree(self.scratch, ignore_errors=True)
+            take_away(self.scratch)
 
 
 def requests_needed(man, n=0):

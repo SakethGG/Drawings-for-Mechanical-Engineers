@@ -15,7 +15,7 @@ import sys
 from .. import approval, children
 from ..ai import programs
 from ..ai.programs import LIMIT, PROGRAMS
-from ..files import put_in_place
+from ..files import put_in_place, take_away
 from .tools import CHAT, ROOT, Already, merged
 
 LONGEST = 8000                                           # characters of one message
@@ -153,7 +153,7 @@ class Turn:
     def __init__(self, jid, d, text, about, who="claude-code", model=""):
         (d / CHAT).mkdir(exist_ok=True)
         self.jid, self.d, self.who, self.model, self.name = jid, d, who, model, PROGRAMS[who]["says"]
-        self.process, self.stopped, self.now, self.live, self.bad = None, False, "Thinking", None, ""
+        self.process, self.stopped, self.gone, self.now, self.live, self.bad = None, False, False, "Thinking", None, ""
         self.chat = load(d)
         decided = news(d)
         self.message = "\n".join([f"[{about}]", *([f"[Since your last message: {'; '.join(decided)}]"] if decided else []), "", text])
@@ -201,7 +201,9 @@ class Turn:
                     self.add("note", text="Stopped")
                 elif self.bad:
                     self.add("error", text=str(programs.trouble(self.who, self.bad)))
-                if (self.d / CHAT).is_dir():             # not deleted meanwhile
+                if self.gone:                            # what could not be deleted before, because the program was still there
+                    await asyncio.to_thread(take_away, self.d)
+                elif (self.d / CHAT).is_dir():
                     store(self.d, self.chat)
             finally:
                 WORKING.pop(self.jid, None)              # last of all: from now on the page gets what is in the file
@@ -327,10 +329,10 @@ async def stop(jid):
 
 
 def drop(jid):
-    """The job is being deleted: end without waiting. The rest of `run` finds no folder to write into."""
+    """The job is being deleted: end without waiting. The rest of `run` writes nothing any more."""
     turn = WORKING.get(jid)
     if turn:
-        turn.stopped = True
+        turn.stopped = turn.gone = True
         if turn.process and turn.process.returncode is None:
             children.end(turn.process, politely=True)
 
