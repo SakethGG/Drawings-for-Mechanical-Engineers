@@ -36,7 +36,7 @@ def test_a_question_with_pictures(fakes, who):
     assert s["files"] == (["prompt.txt"] if who == "claude-code" else ["1.png", "2.png", "prompt.txt", "schema.json"])                 # nothing else lies around it
     assert (ai.calls, ai.input_tokens, ai.output_tokens) == (1, 100, 10) and ai.who == programs.PROGRAMS[who]["name"]
     assert ai.by == ("Claude Code, claude-test-1" if who == "claude-code" else "Codex")
-    assert "mechdraw" not in json.dumps([a for a in s["args"] if "/" not in a])          # no tools here
+    assert "mechdraw" not in json.dumps([a for a in s["args"] if "prompt.txt" not in a])          # no tools here
     ai = providers.connect(who, "model-x")
     ai.ask("S", QUESTION, [], SCHEMA, "test")
     assert fakes()[1]["model"] == "model-x" and fakes()[1]["pictures"] == 0 and ai.by.endswith("model-x") and len(ai.models()) > 1

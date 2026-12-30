@@ -214,7 +214,7 @@ def copy(bearing, tmp_path):
 
 
 def stamps(d):
-    return {str(f.relative_to(d)): f.stat().st_mtime_ns for f in d.rglob("*.*") if f.parent.name in ("svg", "dxf", "pdf", "png")}
+    return {f.relative_to(d).as_posix(): f.stat().st_mtime_ns for f in d.rglob("*.*") if f.parent.name in ("svg", "dxf", "pdf", "png")}
 
 
 def test_only_the_changed_sheet_is_written_again(copy, bearing):
