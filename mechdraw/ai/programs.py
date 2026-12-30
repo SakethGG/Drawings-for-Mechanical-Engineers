@@ -20,6 +20,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .. import children
+
 PROGRAMS = {
     "claude-code": dict(name="Claude Code", says="Claude", maker="Anthropic", plan="Claude plan", file="claude", env="MECHDRAW_CLAUDE", sign_in="claude", update="claude update",
                         install="https://code.claude.com/docs/en/setup", extension="anthropic.claude-code-*/resources/native-binary"),
@@ -42,6 +44,7 @@ CODEX = {"approval_policy": "never", "sandbox_mode": "read-only", "web_search": 
          **{f"features.{f}": False for f in ("shell_tool unified_exec view_image goals multi_agent multi_agent_v2 apps plugins remote_plugin plugin_sharing tool_suggest skill_search image_generation "
                                              "browser_use browser_use_external in_app_browser computer_use hooks memories sleep_tool shell_snapshot mentions_v2 workspace_dependencies "
                                              "skill_mcp_dependency_install").split()}}
+PLACES = () if os.name == "nt" else ("/opt/homebrew/bin", "/usr/local/bin")            # Homebrew and others. Under Windows anybody could put a program into such a folder
 FORBIDDEN = {"command_execution": "run a command", "file_change": "change a file", "web_search": "search the web"}         # by Codex, if a later version should find a way
 
 
@@ -61,7 +64,7 @@ def find(which):
     if os.environ.get(P["env"]):
         return shutil.which(os.environ[P["env"]]) or ""
     home, number = Path.home(), lambda d: [int(n) for n in re.findall(r"\d+", (re.search(r"-(\d[\d.]*)", d.parents[1].name) or [""])[0])]
-    more = [home / ".local" / "bin", home / ".claude" / "local", home / "AppData" / "Roaming" / "npm", Path("/opt/homebrew/bin"), Path("/usr/local/bin"),
+    more = [home / ".local" / "bin", home / ".claude" / "local", home / "AppData" / "Roaming" / "npm", *map(Path, PLACES),
             home / ".npm-global" / "bin", home / ".volta" / "bin", home / ".bun" / "bin", *sorted((home / ".nvm" / "versions" / "node").glob("*/bin"), reverse=True),
             *(d for e in (".vscode", ".vscode-insiders", ".cursor", ".windsurf") for d in sorted((home / e / "extensions").glob(P["extension"]), key=number, reverse=True))]
     return shutil.which(P["file"]) or next((f for d in more if (f := shutil.which(P["file"], path=str(d)))), "")
@@ -72,7 +75,7 @@ def environment(which):
     plan = KNOWN.get(which, (0, {}))[1].get("by_plan")
     env = {k: v for k, v in os.environ.items() if not ITS_OWN.fullmatch(k) and not (plan and k in INSTEAD[which])}
     path = env.get("PATH", "").split(os.pathsep)
-    more = [str(Path(find(which) or sys.executable).parent), "/opt/homebrew/bin", "/usr/local/bin"]          # one from npm needs to find node
+    more = [str(Path(find(which) or sys.executable).parent), *PLACES]                          # one from npm needs to find node
     env["PATH"] = os.pathsep.join(path + [p for p in more if p not in path])
     if which == "claude-code":
         env |= {"MCP_TOOL_TIMEOUT": str(int(LIMIT * 1000)), "MAX_MCP_OUTPUT_TOKENS": "60000", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
@@ -89,7 +92,7 @@ def ready(which, again=False):
         if exe:
             try:
                 state |= (_claude if which == "claude-code" else _codex)(
-                    lambda *a: subprocess.run([exe, *a], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=20, env=environment(which)))
+                    lambda *a: children.run([exe, *a], 20, stdin=subprocess.DEVNULL, env=environment(which)))
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 pass
         KNOWN[which] = time.time(), state
@@ -214,7 +217,7 @@ def ask(which, system, text, images=(), schema=None, model=""):
             args = ["exec", *(q for n in range(1, len(images) + 1) for q in ("-i", f"{n}.png")), "--json", "--ephemeral", *(["--output-schema", "schema.json"] if schema else []), *_settings(box, model), "-"]
             given = text
         try:
-            r = subprocess.run([exe, *args], input=given, cwd=box, env=environment(which), capture_output=True, encoding="utf-8", errors="replace", timeout=QUESTION)
+            r = children.run([exe, *args], QUESTION, input=given, cwd=box, env=environment(which))
         except subprocess.TimeoutExpired:
             raise Trouble(f"{PROGRAMS[which]['name']} did not answer within {QUESTION // 60} minutes") from None
         except OSError as e:

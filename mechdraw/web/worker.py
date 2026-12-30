@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import raster
-from ..jobs import end_children_with_me
+from ..children import end_children_with_me
 from ..loader import LoadError
 from ..pipeline import inspect
 

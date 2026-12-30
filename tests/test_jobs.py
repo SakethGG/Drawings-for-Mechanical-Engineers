@@ -11,7 +11,7 @@ import pytest
 from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
 from conftest import ROOT
-from mechdraw import jobs
+from mechdraw import children, jobs
 from mechdraw.loader import _signature, bbox
 from mechdraw.raster import matrix
 from solids import plate
@@ -97,3 +97,41 @@ def test_both_ways_draw_the_same(bracket, tmp_path):
     assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
     for f in sorted((bracket.dir / "svg").iterdir()):
         assert (tmp_path / "svg" / f.name).read_bytes() == f.read_bytes(), f.name
+
+
+def alive(pid):
+    if os.name == "nt":
+        return str(pid) in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+ONE_MORE = "import subprocess, sys, time\np = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\nprint(p.pid, flush=True)\n"
+
+
+def test_a_program_ends_with_all_that_it_has_started():
+    p = children.hold(subprocess.Popen([sys.executable, "-c", ONE_MORE + "time.sleep(60)"], stdout=subprocess.PIPE, text=True, **children.apart()))
+    second = int(p.stdout.readline())
+    assert alive(p.pid) and alive(second)
+    children.end(p)
+    p.communicate(timeout=10)
+    end = time.time() + 10
+    while alive(second) and time.time() < end:
+        time.sleep(0.05)
+    assert not alive(second)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="elsewhere only the program itself ends, and what it has started belongs to the group of whoever asks")
+def test_a_question_that_takes_too_long_does_not_wait_for_what_it_has_started():
+    t = time.time()
+    with pytest.raises(subprocess.TimeoutExpired):
+        children.run([sys.executable, "-c", ONE_MORE + "time.sleep(60)"], 3)
+    assert time.time() - t < 20
+
+
+def test_what_a_program_writes_is_text():
+    r = children.run([sys.executable, "-c", "import sys; sys.stdout.reconfigure(encoding='utf-8'); print(input(), '✓'); sys.exit(3)"], 30, input="Hello\n")
+    assert (r.stdout.strip(), r.returncode) == ("Hello ✓", 3)

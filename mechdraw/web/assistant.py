@@ -10,10 +10,9 @@ import asyncio
 import json
 import os
 import re
-import signal
 import sys
 
-from .. import approval
+from .. import approval, children
 from ..ai import programs
 from ..ai.programs import LIMIT, PROGRAMS
 from .tools import CHAT, ROOT, Already, merged
@@ -210,8 +209,8 @@ class Turn:
         self.bad, done, last = "", False, ""
         if self.stopped:
             return
-        p = self.process = await asyncio.create_subprocess_exec(*self.command(), cwd=self.d / CHAT, env=programs.environment(self.who), stdin=asyncio.subprocess.PIPE,
-                                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True, limit=1 << 27)
+        p = self.process = children.hold(await asyncio.create_subprocess_exec(*self.command(), cwd=self.d / CHAT, env=programs.environment(self.who), stdin=asyncio.subprocess.PIPE,
+                                                                              stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=1 << 27, **children.apart()))
         errors = asyncio.create_task(p.stderr.read())
         if self.stopped:                                 # while it started
             return await self.end()
@@ -310,23 +309,13 @@ class Turn:
         """Ends the program and what it has started: first politely, so that a drawing in a scratch folder ends too."""
         p = self.process
         if p and p.returncode is None:
-            signals(p, signal.SIGTERM)
+            children.end(p, politely=True)
             try:
                 await asyncio.wait_for(p.wait(), 2)
             except asyncio.TimeoutError:
                 pass
-            signals(p, None)
+            children.end(p)
             await p.wait()
-
-
-def signals(p, sig):
-    try:
-        if sys.platform == "win32":
-            p.kill()
-        else:
-            os.killpg(p.pid, sig or signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
 
 
 async def stop(jid):
@@ -342,7 +331,7 @@ def drop(jid):
     if turn:
         turn.stopped = True
         if turn.process and turn.process.returncode is None:
-            signals(turn.process, signal.SIGTERM)
+            children.end(turn.process, politely=True)
 
 
 async def stop_all():

@@ -18,7 +18,6 @@ import re
 import secrets
 import shlex
 import shutil
-import signal
 import sys
 import threading
 import time
@@ -31,7 +30,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import __version__, approval, edit, rebuild
+from .. import __version__, approval, children, edit, rebuild
 from ..ai import programs
 from ..ai.programs import PROGRAMS
 from ..ai.providers import OWN_ADDRESS, PROVIDERS, AIError, connect
@@ -98,9 +97,9 @@ def save(d, new=False, **change):
 async def child(jid, args, limit, env=None):
     """Run one module in its own process group, feeding its progress lines into job.json. Returns (exit code, last error)."""
     d = DATA / jid
-    p = await asyncio.create_subprocess_exec(
+    p = children.hold(await asyncio.create_subprocess_exec(
         sys.executable, "-m", *args, cwd=ROOT, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.PIPE, env={**os.environ, "PYTHONUTF8": "1", **(env or {})}, start_new_session=True, limit=1 << 20)
+        stderr=asyncio.subprocess.PIPE, env={**os.environ, "PYTHONUTF8": "1", **(env or {})}, limit=1 << 20, **children.apart()))
     RUNNING[jid] = p
     err = ""
 
@@ -129,13 +128,7 @@ async def child(jid, args, limit, env=None):
 def kill(p):
     """End a child and everything it started."""
     if p and p.returncode is None:
-        try:
-            if sys.platform == "win32":
-                p.kill()                                 # what it started ends with it, see jobs.end_children_with_me
-            else:
-                os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        children.end(p)
 
 
 async def run(jid, kind, ai=None):
@@ -666,7 +659,7 @@ async def readers(jid: str, again: bool = False, parts: str = ""):
     if ask_for:
         box.mkdir(parents=True, exist_ok=True, mode=0o700)
         p = await asyncio.create_subprocess_exec(sys.executable, "-m", "mechdraw", "rebuild", str(d / "input.step"), "-o", str(d / "out"), "--hand-out", str(box), *(f"--part={q}" for q in ask_for),
-                                                 cwd=ROOT, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, env={**os.environ, "PYTHONUTF8": "1"})
+                                                 cwd=ROOT, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, env={**os.environ, "PYTHONUTF8": "1"}, **children.unseen())
         try:
             err = (await asyncio.wait_for(p.communicate(), 300))[1].decode("utf-8", "replace").strip()
         finally:

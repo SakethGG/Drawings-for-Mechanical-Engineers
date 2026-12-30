@@ -291,20 +291,3 @@ class Workers:
             with self._pool(1) as ex:
                 f = ex.submit(*tasks[key])
                 yield key, f.exception() or f.result()
-
-
-def end_children_with_me():
-    """Windows only: when this process ends, for whatever reason, the system ends everything it started.
-
-    Elsewhere the caller does this through the process group.
-    """
-    if sys.platform != "win32":
-        return
-    import ctypes
-    k = ctypes.WinDLL("kernel32", use_last_error=True)
-    k.CreateJobObjectW.restype = k.GetCurrentProcess.restype = ctypes.c_void_p
-    job = ctypes.c_void_p(k.CreateJobObjectW(None, None))
-    info = (ctypes.c_uint32 * 36)()               # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 144 bytes
-    info[4] = 0x2000                              # LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-    k.SetInformationJobObject(job, 9, info, ctypes.sizeof(info))
-    k.AssignProcessToJobObject(job, ctypes.c_void_p(k.GetCurrentProcess()))      # the handle stays open until this process ends

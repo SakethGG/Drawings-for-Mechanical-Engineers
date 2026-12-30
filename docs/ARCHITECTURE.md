@@ -67,6 +67,7 @@ and the tests all call it.
 | `rebuild.py` | The rebuild test: numbers printed on a sheet, steps written with them, the solid they give, and its comparison with the model. The results live in `rebuild.json` next to the drawings |
 | `ai/rebuilder.py` | An AI model as the reader of that test |
 | `jobs.py` | `run_many`: runs kernel calls in child processes with a time limit. `Workers`: processes that draw whole sheets |
+| `children.py` | How other programs are started and ended: without a window of their own, and together with everything that they have started |
 | `web/app.py`, `web/worker.py` | FastAPI server and the process that reads an upload |
 | `web/editor.py` | What the editor on the page asks for: a sheet as separate pieces, and the same after a change that is only tried |
 | `web/keys.py` | API keys of the person who runs the server |
@@ -121,7 +122,7 @@ and the tests all call it.
   `MECHDRAW_START=spawn` selects the second way on Linux: run the tests with it after a change in `jobs.py` or `pipeline.py`.
 - **What travels between processes** must pickle, and its functions must live at the top of a module. `jobs.py` teaches shapes
   and transformations to pickle. A script of your own that calls `pipeline.generate` needs `if __name__ == "__main__":`.
-- **Windows.** A child ends together with its parent through a job object (`jobs.end_children_with_me`), elsewhere through the
+- **Windows.** A child ends together with its parent through a job object (`children.end_children_with_me`), elsewhere through the
   process group. numba needs Microsoft's C++ runtime, which comes with the package `msvc-runtime`.
 - **Speed and memory.** A robot with 56 different parts and 345 in total takes about three minutes on four cores. With helper
   processes it needs about 3 GB of memory, a small assembly about 1.5 GB.

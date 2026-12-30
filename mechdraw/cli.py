@@ -78,7 +78,7 @@ def _approve(a):
 def _rebuild(a):
     """Exit code 0: every sheet that was asked for gave the same part again."""
     from . import rebuild
-    from .jobs import end_children_with_me
+    from .children import end_children_with_me
     end_children_with_me()
     say = lambda f, m: print(f"{f * 100:5.0f}%  {m}", file=sys.stderr, flush=True)
     rows = [s for s in rebuild.manifest(a.out)["sheets"] if s.get("part") and (not a.part or s["part"] in a.part)]
@@ -112,7 +112,7 @@ def _rebuild(a):
 
 def _try(a):
     from . import rebuild
-    from .jobs import end_children_with_me
+    from .children import end_children_with_me
     end_children_with_me()
     r = rebuild.try_folder(a.folder)
     if not r["ok"]:
@@ -127,7 +127,7 @@ def _review(a):
     from . import approval
     from .ai.agents import Review
     from .ai.providers import AIError, connect
-    from .jobs import end_children_with_me
+    from .children import end_children_with_me
     end_children_with_me()
     say = lambda f, m: print(f"{f * 100:5.0f}%  {m}", file=sys.stderr, flush=True)
     try:
@@ -287,7 +287,7 @@ def main(argv=None):
         except (ValueError, OSError, RuntimeError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
-    from .jobs import end_children_with_me
+    from .children import end_children_with_me
     from .loader import LoadError
     from .pipeline import generate, inspect
     end_children_with_me()

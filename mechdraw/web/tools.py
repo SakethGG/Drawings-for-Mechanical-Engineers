@@ -18,7 +18,7 @@ import sys
 import threading
 from pathlib import Path
 
-from .. import __version__, approval, edit
+from .. import __version__, approval, children, edit
 from ..standards import Options, parse_scale, usable_scales
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -168,8 +168,8 @@ class Tools:
         f = self.chat / "try.options.json"
         f.write_text(json.dumps(options), encoding="utf-8")
         name = json.loads((self.job / "job.json").read_text(encoding="utf-8")).get("name") or man["name"]
-        self.drawing = subprocess.Popen([sys.executable, "-m", "mechdraw", "draw", str(self.job / "input.step"), "-o", str(folder), "-c", str(f), "--name", name, "--only", pid], cwd=ROOT,
-                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", start_new_session=True)
+        self.drawing = children.hold(subprocess.Popen([sys.executable, "-m", "mechdraw", "draw", str(self.job / "input.step"), "-o", str(folder), "-c", str(f), "--name", name, "--only", pid], cwd=ROOT,
+                                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", **children.apart()))
         err = self.drawing.communicate()[1]
         if self.drawing.returncode not in (0, 1) or not (folder / "manifest.json").is_file():
             raise ValueError("It could not be drawn: " + (err.strip().splitlines() or ["no reason given"])[-1].removeprefix("error: "))
@@ -221,7 +221,7 @@ class Tools:
     def stop(self):
         p = self.drawing
         if p and p.poll() is None:
-            p.kill() if sys.platform == "win32" else os.killpg(p.pid, signal.SIGKILL)
+            children.end(p)
 
 
 def lean(d):
