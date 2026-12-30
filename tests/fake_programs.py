@@ -114,7 +114,7 @@ class Codex:
 
 
 def seen(p):
-    return dict(which=which, args=args, text=p.text, pictures=p.pictures, model=p.model, prompt=p.prompt, env=sorted(k for k in os.environ if k.startswith(("CLAUDE", "CODEX", "ANTHROPIC", "OPENAI"))))
+    return dict(which=which, args=args, text=p.text, pictures=p.pictures, model=p.model, prompt=p.prompt, schema=p.schema, env=sorted(k for k in os.environ if k.startswith(("CLAUDE", "CODEX", "ANTHROPIC", "OPENAI"))))
 
 
 def question(p):

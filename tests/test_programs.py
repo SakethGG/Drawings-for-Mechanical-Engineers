@@ -5,12 +5,12 @@ import shutil
 from pathlib import Path
 
 import pytest
-from conftest import stand_ins
+from conftest import BY_NPM, stand_ins
 
 from mechdraw.ai import programs, providers
 
 BOTH = pytest.mark.parametrize("who", ["claude-code", "codex"])
-SCHEMA = dict(type="object", properties=dict(verdict=dict(type="string", enum=["good", "change"])), required=["verdict"], additionalProperties=False)
+SCHEMA = dict(type="object", properties=dict(verdict=dict(type="string", enum=["good", "change"], description='<1 & "2" | 3^4, 50 % of %PATH% (5)!')), required=["verdict"], additionalProperties=False)
 QUESTION = json.dumps(dict(sheet=dict(part=dict(id="P001")), already_tried=[]))
 KEYS = dict(ANTHROPIC_API_KEY="key-a", ANTHROPIC_AUTH_TOKEN="key-b", CODEX_API_KEY="key-c")
 
@@ -32,7 +32,7 @@ def test_a_question_with_pictures(fakes, who):
     ai = providers.connect(who)
     assert ai.ask("You check drawings.", QUESTION, [b"\x89PNG 1", b"\x89PNG 2"], SCHEMA, "test")["verdict"] == "good"
     s, = fakes()
-    assert s["pictures"] == 2 and s["prompt"] == "You check drawings." and s["text"] == QUESTION and not s["model"]
+    assert s["pictures"] == 2 and s["prompt"] == "You check drawings." and s["text"] == QUESTION and s["schema"] == SCHEMA and not s["model"]
     assert s["files"] == (["prompt.txt"] if who == "claude-code" else ["1.png", "2.png", "prompt.txt", "schema.json"])                 # nothing else lies around it
     assert (ai.calls, ai.input_tokens, ai.output_tokens) == (1, 100, 10) and ai.who == programs.PROGRAMS[who]["name"]
     assert ai.by == ("Claude Code, claude-test-1" if who == "claude-code" else "Codex")
@@ -95,6 +95,22 @@ def test_the_copy_in_the_extension_for_vs_code_is_found(who, folder, tmp_path, m
         exe.write_text("#!/bin/sh\n")
         exe.chmod(0o755)
     assert "2.1.10" in programs.find(who)                 # the newest one
+
+
+@pytest.mark.parametrize("line, words", [
+    ('"%dp0%\\in\\claude.exe"   %*', ["in/claude.exe"]),
+    (BY_NPM[1].format("in\\claude.js"), ["node", "in/claude.js"]),
+    ('@IF EXIST "%~dp0\\node.exe" (\n  "%~dp0\\node.exe"  "%~dp0\\..\\far\\claude.mjs" %*\n) ELSE (\n  node  "%~dp0\\..\\far\\claude.mjs" %*\n)', ["node", "../far/claude.mjs"]),         # from pnpm
+    ('"%dp0%\\in\\gone.exe"   %*', ["claude.cmd"]),
+    ("volta run claude %*", ["claude.cmd"])])
+def test_what_stands_in_a_command_file_is_started_without_it(line, words, tmp_path, monkeypatch):
+    here, ending = tmp_path / "Tom & Jerry", ".exe" if os.name == "nt" else ""
+    for f in ("claude.cmd", "node" + ending, "in/claude.exe", "in/claude.js", "../far/claude.mjs"):
+        (here / f).parent.mkdir(parents=True, exist_ok=True)
+        (here / f).write_text(BY_NPM[0].format(line))
+        (here / f).chmod(0o755)
+    monkeypatch.setenv("MECHDRAW_CLAUDE", str(here / "claude.cmd"))
+    assert [w.lower() for w in programs.start("claude-code")] == [str(here.joinpath(*(w + ending if w == "node" else w).split("/"))).lower() for w in words]
 
 
 @pytest.mark.parametrize("text, says, stop", [

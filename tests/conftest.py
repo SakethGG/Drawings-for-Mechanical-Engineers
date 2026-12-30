@@ -17,24 +17,39 @@ RUNS = {"bearing": ("bearing_unit.step", ["sheet=A3", "company=EXAMPLE WORKS", "
 os.environ |= dict(MECHDRAW_CLAUDE="/nowhere/claude", MECHDRAW_CODEX="/nowhere/codex")            # no test may start the programs of the person, which would use their plan
 
 
+BY_NPM = ("@ECHO off\nGOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n{}\n",                       # what npm puts in front of a program,
+          '\nIF EXIST "%dp0%\\node.exe" (\n  SET "_prog=%dp0%\\node.exe"\n) ELSE (\n  SET "_prog=node"\n  SET PATHEXT=%PATHEXT:;.JS;=;%\n)\n\n'
+          'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\{}" %*')                                      # and in front of a script for node
+
+
 def stand_in(where, name):
-    """A program that runs fake_programs.py with the Python of the tests, whatever is first in PATH. On Windows one is an .exe, as from its own installer, and the other a .cmd, as
-    from npm. Both only start the real one, which has to end with them."""
+    """A program that runs fake_programs.py with the Python of the tests, whatever is first in PATH. On Windows it lies there as npm would put it: behind a command file, Claude Code as
+    a program and Codex as a script for node. Each only starts the real one, which has to end with it."""
     fake = ROOT / "tests" / "fake_programs.py"
     if os.name != "nt":
         exe = where / name
         exe.write_text(f"#!/bin/sh\nexec '{sys.executable}' '{fake}' {name} \"$@\"\n")
         exe.chmod(0o755)
-    elif name == "codex":
-        exe = where / "codex.cmd"
-        exe.write_text(f'@"{sys.executable}" "{fake}" codex %*\n', encoding="utf-8")
-    else:                                                # what pip makes for the commands of a package: a small program, the path of Python, and a zip file with the script
-        import pip._vendor.distlib as distlib
+        return exe
+    import pip._vendor.distlib as distlib
+
+    def program(file, code):                             # as pip makes them for the commands of a package: a small program, the path of Python, and a zip file with the script
         script = io.BytesIO()
         with zipfile.ZipFile(script, "w") as z:
-            z.writestr("__main__.py", f"import runpy, sys\nsys.argv[:1] = [{str(fake)!r}, {name!r}]\nsys.path.insert(0, {str(fake.parent)!r})\nrunpy.run_path({str(fake)!r}, run_name='__main__')\n")
-        exe = where / f"{name}.exe"
-        exe.write_bytes((Path(distlib.__file__).parent / "t64.exe").read_bytes() + f'#!"{sys.executable}"\n'.encode() + script.getvalue())
+            z.writestr("__main__.py", code)
+        file.write_bytes((Path(distlib.__file__).parent / "t64.exe").read_bytes() + f'#!"{sys.executable}"\n'.encode() + script.getvalue())
+    start = f"import runpy, sys\nsys.argv[:1] = [{str(fake)!r}, {name!r}]\nsys.path.insert(0, {str(fake.parent)!r})\nrunpy.run_path({str(fake)!r}, run_name='__main__')\n"
+    behind = Path("node_modules", *(("@anthropic-ai", "claude-code", "bin", "claude.exe") if name == "claude" else ("@openai", "codex", "bin", "codex.js")))
+    (where / behind).parent.mkdir(parents=True)
+    if name == "claude":
+        program(where / behind, start)
+        line = f'"%dp0%\\{behind}"   %*'
+    else:
+        program(where / "node.exe", "import runpy, sys\ndel sys.argv[0]\nrunpy.run_path(sys.argv[0], run_name='__main__')\n")
+        (where / behind).write_text(start, encoding="utf-8")
+        line = BY_NPM[1].format(behind)
+    exe = where / f"{name}.cmd"
+    exe.write_text(BY_NPM[0].format(line), encoding="utf-8")
     return exe
 
 

@@ -70,6 +70,19 @@ def find(which):
     return shutil.which(P["file"]) or next((f for d in more if (f := shutil.which(P["file"], path=str(d)))), "")
 
 
+def start(which):
+    """The first words of its command line. npm puts a command file in front of a program, and Windows reads what is given to such a file once more, where < & % and quotes mean something
+    else. So what stands in the file is started without it: a program, or a script for node."""
+    exe = Path(find(which))
+    if exe.suffix.lower() == ".cmd":
+        for inside in reversed(re.findall(r'"%(?:~dp0|dp0%)\\([^"]+)"', exe.read_text(encoding="utf-8", errors="replace"))):
+            f = exe.parent.joinpath(*inside.split("\\"))
+            node = shutil.which("node", path=os.pathsep.join([str(exe.parent), os.environ.get("PATH", "")])) if f.suffix in (".js", ".cjs", ".mjs") else ""
+            if f.is_file() and (node or f.suffix == ".exe" and f.stem != "node"):
+                return [*filter(None, [node]), str(f)]
+    return [str(exe)]
+
+
 def environment(which):
     """What the program finds around it. If the person is signed in with a plan, a key that lies there for something else is left out."""
     plan = KNOWN.get(which, (0, {}))[1].get("by_plan")
@@ -92,7 +105,7 @@ def ready(which, again=False):
         if exe:
             try:
                 state |= (_claude if which == "claude-code" else _codex)(
-                    lambda *a: children.run([exe, *a], 20, stdin=subprocess.DEVNULL, env=environment(which)))
+                    lambda *a: children.run([*start(which), *a], 20, stdin=subprocess.DEVNULL, env=environment(which)))
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 pass
         KNOWN[which] = time.time(), state
@@ -175,10 +188,10 @@ def talk(which, folder, prompt, server, session="", model=""):
     (folder / "prompt.txt").write_text(prompt, encoding="utf-8")
     if which == "claude-code":
         (folder / "tools.json").write_text(json.dumps({"mcpServers": {"mechdraw": server}}), encoding="utf-8")
-        return [find(which), *CLAUDE, "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--mcp-config", "tools.json", "--allowedTools", "mcp__mechdraw",
+        return [*start(which), *CLAUDE, "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--mcp-config", "tools.json", "--allowedTools", "mcp__mechdraw",
                 *(["--model", model] if model else []), *(["--resume", session] if session else [])]
     tools = server | dict(required=True, startup_timeout_sec=60, tool_timeout_sec=int(LIMIT), default_tools_approval_mode="approve")
-    return [find(which), "exec", *(["resume"] if session else []), "--json", *_settings(folder, model, tool_output_token_limit=60000, **{"mcp_servers.mechdraw": tools}), *([session] if session else []), "-"]
+    return [*start(which), "exec", *(["resume"] if session else []), "--json", *_settings(folder, model, tool_output_token_limit=60000, **{"mcp_servers.mechdraw": tools}), *([session] if session else []), "-"]
 
 
 def event(line):
@@ -198,8 +211,7 @@ def forbidden(e):
 def ask(which, system, text, images=(), schema=None, model=""):
     """One question, in a process of its own that starts in an empty folder. images: PNG files as bytes. schema: the form of the answer. Without one, nothing is used that an
     older version of the program may not know. Returns (answer, name of the model if the program tells it, tokens in, tokens out)."""
-    exe = find(which)
-    if not exe:
+    if not find(which):
         raise Trouble(f"{PROGRAMS[which]['name']} is not installed on this computer", True)
     with tempfile.TemporaryDirectory(prefix="mechdraw-ask-", ignore_cleanup_errors=True) as box:
         box = Path(box)
@@ -217,7 +229,7 @@ def ask(which, system, text, images=(), schema=None, model=""):
             args = ["exec", *(q for n in range(1, len(images) + 1) for q in ("-i", f"{n}.png")), "--json", "--ephemeral", *(["--output-schema", "schema.json"] if schema else []), *_settings(box, model), "-"]
             given = text
         try:
-            r = children.run([exe, *args], QUESTION, input=given, cwd=box, env=environment(which))
+            r = children.run([*start(which), *args], QUESTION, input=given, cwd=box, env=environment(which))
         except subprocess.TimeoutExpired:
             raise Trouble(f"{PROGRAMS[which]['name']} did not answer within {QUESTION // 60} minutes") from None
         except OSError as e:
