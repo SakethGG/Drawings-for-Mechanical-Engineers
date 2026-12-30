@@ -14,6 +14,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from .files import put_in_place
 from .limits import BEARING_OUTSIDE, GENERAL_NAMES, IT, LETTERS, bearing
 from .standards import PLAN_KEYS, Options
 from .tolerances import GEOMETRIC, ROUGHNESS, TYPED, ZONES, check_entry, entry_text, parse_id, size_limits
@@ -192,7 +193,7 @@ def save(out, review):
     f = Path(out) / FILE
     t = f.with_suffix(".tmp")
     t.write_text(json.dumps(review, indent=2, ensure_ascii=False), encoding="utf-8")
-    t.replace(f)
+    put_in_place(t, f)
 
 
 def _text(v, most, what, need=True):

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from ..ai.providers import OWN_ADDRESS, PROVIDERS, key_for
+from ..files import put_in_place
 
 TYPED: dict[str, str] = {}
 
@@ -32,7 +33,7 @@ def _write(keys):
     t.unlink(missing_ok=True)
     with os.fdopen(os.open(t, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as out:
         json.dump(keys, out)
-    t.replace(f)
+    put_in_place(t, f)
 
 
 def slot(provider, base_url=""):

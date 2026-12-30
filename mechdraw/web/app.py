@@ -34,6 +34,7 @@ from .. import __version__, approval, children, edit, rebuild
 from ..ai import programs
 from ..ai.programs import PROGRAMS
 from ..ai.providers import OWN_ADDRESS, PROVIDERS, AIError, connect
+from ..files import put_in_place
 from ..standards import ANSI_SERIES, DENSITY, ISO_SERIES, SCALES, SHEETS, Options, scale_text
 from . import assistant, keys, tools
 
@@ -83,14 +84,7 @@ def save(d, new=False, **change):
         j = {} if new else json.loads(f.read_text(encoding="utf-8"))
         j.update(change)
         t.write_text(json.dumps(j), encoding="utf-8")
-        for wait in (0.02, 0.05, 0.1, 0.2, 0.4, 0):
-            try:
-                t.replace(f)
-                break
-            except PermissionError:                      # Windows: a virus scanner or a backup program is reading the file
-                if not wait:
-                    raise
-                time.sleep(wait)
+        put_in_place(t, f)
     return j
 
 

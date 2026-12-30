@@ -15,6 +15,7 @@ import sys
 from .. import approval, children
 from ..ai import programs
 from ..ai.programs import LIMIT, PROGRAMS
+from ..files import put_in_place
 from .tools import CHAT, ROOT, Already, merged
 
 LONGEST = 8000                                           # characters of one message
@@ -70,7 +71,7 @@ def store(d, chat):
 def write(f, data):
     t = f.with_suffix(".tmp")
     t.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    t.replace(f)
+    put_in_place(t, f)
 
 
 def card(d, cid):
@@ -89,7 +90,7 @@ def mark(d, cid, state):
 
 
 def cards(d):
-    return sorted((c for f in (d / CHAT).glob("C*.json") if (c := card(d, f.stem))), key=lambda c: int(c["id"][1:]))
+    return sorted((c for f in (d / CHAT).glob("C[0-9]*.json") if (c := card(d, f.stem))), key=lambda c: int(c["id"][1:]))
 
 
 def settled(d, c, drawing):

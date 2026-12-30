@@ -21,6 +21,7 @@ from types import SimpleNamespace
 
 from . import marks
 from .canvas import Arc, Image, Line, Poly, Sheet, Text, bounds, shift, supported
+from .files import put_in_place
 from .frame import notes_block, parts_list, revision_block, title_block
 from .projection import FRAMES
 from .standards import mass_sum, mass_text
@@ -90,7 +91,7 @@ def store(out, sheets, name, parts, found):
     data = json.dumps(dict(version=1, name=name, parts=parts, found=found, sheets=[_pack(s) for s in sheets]), default=_flat, separators=(",", ":"))
     t = f.with_suffix(".tmp")
     t.write_bytes(gzip.compress(data.encode(), 5))
-    t.replace(f)
+    put_in_place(t, f)
 
 
 def base(out):
@@ -125,7 +126,7 @@ def save(out, edits):
         return edits
     t = f.with_suffix(".tmp")
     t.write_text(json.dumps(edits, indent=1, ensure_ascii=False), encoding="utf-8")
-    t.replace(f)
+    put_in_place(t, f)
     return edits
 
 

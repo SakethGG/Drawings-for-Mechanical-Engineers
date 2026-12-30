@@ -21,6 +21,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .files import put_in_place
+
 FILE = "rebuild.json"                                    # the results, next to the drawings
 AXES = "xyz"
 PLANE = {"x": (1, 2), "y": (0, 2), "z": (0, 1)}          # the two directions of a profile across an axis, in the order x, y, z
@@ -820,7 +822,7 @@ def save(out, results):
     have = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
     t = f.with_suffix(".tmp")
     t.write_text(json.dumps(have | results, indent=1, ensure_ascii=False), encoding="utf-8")
-    t.replace(f)
+    put_in_place(t, f)
 
 
 # ------------------------------------------------------------------------ tasks for a child process

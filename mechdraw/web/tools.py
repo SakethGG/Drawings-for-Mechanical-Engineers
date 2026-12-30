@@ -19,6 +19,7 @@ import threading
 from pathlib import Path
 
 from .. import __version__, approval, children, edit
+from ..files import put_in_place
 from ..standards import Options, parse_scale, usable_scales
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -162,7 +163,7 @@ class Tools:
         folder = self.chat / "try"
         shutil.rmtree(folder, ignore_errors=True)
         (self.chat / "try.json").unlink(missing_ok=True)
-        folder.mkdir(parents=True)
+        folder.mkdir(parents=True, exist_ok=True)
         if (self.out / edit.FILE).is_file():             # what the person changed by hand is on the new sheet too
             shutil.copyfile(self.out / edit.FILE, folder / edit.FILE)
         f = self.chat / "try.options.json"
@@ -208,14 +209,14 @@ class Tools:
         title, reason = " ".join(str(title).split())[:120], " ".join(str(reason).split())[:600]
         if not title or not reason:
             raise ValueError("A change needs a title and a reason")
-        n = 1 + max((int(f.stem[1:]) for f in self.chat.glob("C*.json")), default=0)
+        n = 1 + max((int(f.stem[1:]) for f in self.chat.glob("C[0-9]*.json")), default=0)                           # for Windows, chat.json begins with a C too
         card = dict(id=f"C{n}", title=title, reason=reason, change=change, lines=described(man["options"], after, man), part=only_plan_of(change), state="open", picture=False)
         if seen:
             shutil.copyfile(self.chat / "try.png", self.chat / f"C{n}.png")
             card["picture"] = True
         f = self.chat / f"C{n}.json"
         f.with_suffix(".tmp").write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
-        f.with_suffix(".tmp").replace(f)
+        put_in_place(f.with_suffix(".tmp"), f)
         return [dict(type="text", text=f"The person sees this as card {card['id']}: {'; '.join(card['lines'])}. It is carried out only if they accept it. Do not say that it is done.")]
 
     def stop(self):
