@@ -1,9 +1,9 @@
-# Runs the tests on Windows.
+# Everything that needs a real Windows: the tests, the way through Start-Windows.bat, the application with its installer, and a person who tries both. See docs/APP.md
 name: Windows
 
 on:
   push:
-    branches: [main, windows-app]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -22,13 +22,93 @@ jobs:
       matrix:
         python: ["3.11", "3.13", "3.14"]
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1       # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1            # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0        # v7.1.0
         with:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: python -m pip install --disable-pip-version-check -r requirements-dev.txt pytest-xdist
       - run: python -m pytest -q -n 3 --dist loadfile --durations=15
+
+  start:
+    name: Start-Windows.bat without Python
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1            # v7.0.1
+      - name: Open it, and say yes to the download of Python
+        shell: pwsh
+        run: |
+          $python = (Get-Command python).Source
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          Start-Process cmd -ArgumentList '/c', 'echo Y| Start-Windows.bat > start.txt 2>&1'
+          & $python packaging/try_windows.py --page http://127.0.0.1:8000/
+      - run: type start.txt
+        shell: cmd
+        if: always()
+
+  build:
+    name: Build the application
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1            # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0        # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --disable-pip-version-check uv==0.14.0
+      - run: python packaging/build_windows.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9     # v7.0.2
+        with:
+          name: Mechdraw for Windows
+          path: dist/Mechdraw-*-windows.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Ask Microsoft Defender about the installer and the application
+        shell: pwsh
+        run: |
+          $defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $defender -SignatureUpdate
+          foreach ($what in (Get-Item dist\Mechdraw-*-windows.exe).FullName, (Resolve-Path dist\Mechdraw).Path) {
+            & $defender -Scan -ScanType 3 -File $what -DisableRemediation
+            if ($LASTEXITCODE) { exit 1 }
+          }
+
+  try:
+    name: Install and use it on ${{ matrix.system }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1            # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0        # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: Mechdraw for Windows
+          path: setup
+      - run: python -m pip install --disable-pip-version-check pillow
+      - name: Close what a new Windows 11 asks and shows
+        if: matrix.system == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          Stop-Process -Name WWAHost -Force -ErrorAction SilentlyContinue
+          Start-Sleep 15
+          Stop-Process -Name wsl, WindowsTerminal, StartMenuExperienceHost -Force -ErrorAction SilentlyContinue
+      - run: python packaging/try_windows.py (Get-Item setup/*.exe).FullName tried
+        shell: pwsh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9     # v7.0.2
+        if: always()
+        with:
+          name: Pictures of ${{ matrix.system }}
+          path: tried
+          retention-days: 14
