@@ -76,8 +76,8 @@ Exit codes of `draw`: `0` clean, `1` drawn but with errors to fix, `2` could not
 - A new drafting rule needs three things: the generator follows it, `mechdraw/qa.py` checks it, and
   `docs/DRAFTING_RULES.md` states it.
 - Run geometry-kernel calls that can hang or crash (hidden-line removal, booleans, meshing) through `jobs.run_many`.
-- Tests: `pip install -r requirements-dev.txt`, then `python -m pytest -q`. They take about a minute. Add a case for
-  every drawing bug you fix.
+- Tests: `pip install -r requirements-dev.txt`, then `python -m pytest -q`. They take several minutes, and fewer with
+  `pytest-xdist` and `-n 3 --dist loadfile`. Add a case for every drawing bug you fix.
 - After a layout change, redraw both files in `examples/` and look at them. Tests do not see ugliness.
 - `tests/readings.py` holds what a person read from the sheets of the examples. When `test_the_sheets_say_enough` fails, a size has gone from
   a sheet: find out why before you touch the reading.

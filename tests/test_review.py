@@ -20,7 +20,6 @@ from mechdraw.ai.programs import KNOWN, PROGRAMS
 from mechdraw.standards import Options
 
 HERE, LOCAL = "http://127.0.0.1", {"X-Mechdraw": "1"}
-SCRIPTS = pytest.mark.skipif(sys.platform == "win32", reason="the stand-ins for the programs are scripts with a #! line")
 
 
 @pytest.fixture(scope="module")
@@ -324,7 +323,6 @@ def test_a_review_that_fails_or_stops_leaves_the_drawings(web, job, fake):
 
 
 # ---------------------------------------------------------------- with a plan
-@SCRIPTS
 def test_a_plan_that_runs_out_in_the_middle(web, another, monkeypatch):
     """What is finished counts, and the rest is done later, without a key all the way."""
     ask = lambda **b: post(web, f"/api/jobs/{another}/review", dict(provider="codex") | b)
@@ -348,7 +346,6 @@ def test_a_plan_that_runs_out_in_the_middle(web, another, monkeypatch):
     assert {i["state"] for i in r["items"]} == {"proposed"} and not any(s["tolerances"] for s in j["result"]["sheets"])
 
 
-@SCRIPTS
 def test_a_review_of_one_part_with_claude_code(web, another, monkeypatch):
     ask = lambda **b: post(web, f"/api/jobs/{another}/review", dict(provider="claude-code", parts="P001") | b)
     monkeypatch.setenv("FAKE_SIGNED_IN", "no")

@@ -3,19 +3,15 @@ import importlib
 import json
 import os
 import shutil
-import subprocess
-import sys
 import time
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import stand_ins
+from conftest import commands, stand_ins
 from mechdraw.standards import Options
 from mechdraw.web import tools
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-ins for the programs are scripts with a #! line")
 HERE = {"X-Mechdraw": "1"}
 BOTH = pytest.mark.parametrize("who", ["claude-code", "codex"])
 
@@ -328,7 +324,7 @@ def test_a_large_set_is_told_in_short():
 def test_stop_ends_the_trial_drawing_too(web, job, who):
     part = first_part(web, job)
     web.post(f"/api/jobs/{job}/chat", json=dict(text=tried(part, dict(parts={part: dict(plan=dict(views=["top", "left"]))})), page=1, who=who))
-    here = lambda: [q for q in subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout.splitlines() if job in q and "mechdraw" in q]
+    here = lambda: [q for q in commands() if job in q and "mechdraw" in q]
     end = time.time() + 20
     while not any(" draw " in q for q in here()) and time.time() < end:
         time.sleep(0.05)

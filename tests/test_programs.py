@@ -2,7 +2,6 @@
 import json
 import os
 import shutil
-import sys
 from pathlib import Path
 
 import pytest
@@ -10,7 +9,6 @@ from conftest import stand_ins
 
 from mechdraw.ai import programs, providers
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-ins for the programs are scripts with a #! line")
 BOTH = pytest.mark.parametrize("who", ["claude-code", "codex"])
 SCHEMA = dict(type="object", properties=dict(verdict=dict(type="string", enum=["good", "change"])), required=["verdict"], additionalProperties=False)
 QUESTION = json.dumps(dict(sheet=dict(part=dict(id="P001")), already_tried=[]))
@@ -80,7 +78,8 @@ def test_a_key_is_charged_only_when_there_is_no_plan(fakes, who, others, monkeyp
     assert not programs.ready(who)["by_plan"] and keys() == sorted(KEYS)
 
 
-@pytest.mark.parametrize("who, folder", [("claude-code", "anthropic.claude-code-{}-darwin-arm64/resources/native-binary"), ("codex", "openai.chatgpt-{}/bin/macos-aarch64")])
+@pytest.mark.parametrize("who, folder", [("claude-code", "anthropic.claude-code-{}-win32-x64/resources/native-binary"), ("codex", "openai.chatgpt-{}/bin/windows-x86_64")] if os.name == "nt" else
+                         [("claude-code", "anthropic.claude-code-{}-darwin-arm64/resources/native-binary"), ("codex", "openai.chatgpt-{}/bin/macos-aarch64")])
 def test_the_copy_in_the_extension_for_vs_code_is_found(who, folder, tmp_path, monkeypatch):
     name = programs.PROGRAMS[who]["file"]
     if any(shutil.which(name, path=d) for d in ("/opt/homebrew/bin", "/usr/local/bin")):
@@ -92,8 +91,9 @@ def test_the_copy_in_the_extension_for_vs_code_is_found(who, folder, tmp_path, m
     for version in ("2.1.9", "2.1.10", "1.30.2"):
         d = tmp_path / ".vscode" / "extensions" / folder.format(version)
         d.mkdir(parents=True)
-        (d / name).write_text("#!/bin/sh\n")
-        (d / name).chmod(0o755)
+        exe = d / (f"{name}.exe" if os.name == "nt" else name)
+        exe.write_text("#!/bin/sh\n")
+        exe.chmod(0o755)
     assert "2.1.10" in programs.find(who)                 # the newest one
 
 

@@ -17,7 +17,7 @@ import solids
 from conftest import ROOT
 from fake_ai import KEY, Fake
 from readings import MM, READINGS, poly, step
-from test_review import LOCAL, SCRIPTS, another, job, post, web  # noqa: F401  (another, job and web are fixtures)
+from test_review import LOCAL, another, job, post, web  # noqa: F401  (another, job and web are fixtures)
 from test_web import wait
 
 from mechdraw import rebuild
@@ -352,7 +352,6 @@ def asked(tmp_path, monkeypatch):
     return lambda: [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.is_file() else []
 
 
-@SCRIPTS
 @pytest.mark.parametrize("who, by", [("claude-code", "Claude Code, claude-test-1"), ("codex", "Codex")])
 def test_the_test_from_the_page_with_a_plan(web, job, who, by, asked):
     jid = job["id"]
@@ -366,7 +365,6 @@ def test_the_test_from_the_page_with_a_plan(web, job, who, by, asked):
 DETAILS = dict(assembly_sheet=False, exploded_sheet=False)
 
 
-@SCRIPTS
 def test_the_test_follows_the_drawing(web, another, asked):
     """The switch above the button that draws. The server goes on by itself, so nobody has to keep the page open."""
     draw = lambda wish="", headers=LOCAL, **parts: web.post(f"/api/jobs/{another}/draw{wish}", headers=headers, json=DETAILS | dict(parts=parts)).status_code
@@ -385,7 +383,6 @@ def test_the_test_follows_the_drawing(web, another, asked):
     assert j["task"] == "rebuild" and len(asked()) == 6 and all(r["valid"] and r["state"] == "passed" for r in j["rebuild"].values())    # only the sheet that has changed
 
 
-@SCRIPTS
 def test_the_drawings_are_there_when_nobody_can_test_them(web, another, monkeypatch):
     monkeypatch.setenv("FAKE_SIGNED_IN", "no")
     KNOWN.clear()
