@@ -7,6 +7,7 @@ it keeps all conversations of the person, and goes on with that. When the person
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -153,7 +154,7 @@ class Turn:
     def __init__(self, jid, d, text, about, who="claude-code", model=""):
         (d / CHAT).mkdir(exist_ok=True)
         self.jid, self.d, self.who, self.model, self.name = jid, d, who, model, PROGRAMS[who]["says"]
-        self.process, self.stopped, self.gone, self.now, self.live, self.bad = None, False, False, "Thinking", None, ""
+        self.process, self.stopped, self.gone, self.over, self.now, self.live, self.bad = None, False, False, asyncio.Event(), "Thinking", None, ""
         self.chat = load(d)
         decided = news(d)
         self.message = "\n".join([f"[{about}]", *([f"[Since your last message: {'; '.join(decided)}]"] if decided else []), "", text])
@@ -207,6 +208,7 @@ class Turn:
                     store(self.d, self.chat)
             finally:
                 WORKING.pop(self.jid, None)              # last of all: from now on the page gets what is in the file
+                self.over.set()
 
     async def once(self):
         self.bad, done, last = "", False, ""
@@ -309,23 +311,27 @@ class Turn:
         self.live = None
 
     async def end(self):
-        """Ends the program and what it has started: first politely, so that a drawing in a scratch folder ends too."""
+        """Ends the program and what it has started: first politely, so that the tools end a drawing in a scratch folder too. The program may be gone before them."""
         p = self.process
         if p and p.returncode is None:
             children.end(p, politely=True)
-            try:
-                await asyncio.wait_for(p.wait(), 2)
-            except asyncio.TimeoutError:
-                pass
-            children.end(p)
+            for _ in range(100):
+                if not children.left(p):
+                    break
+                await asyncio.sleep(0.02)
+            else:
+                children.end(p)
             await p.wait()
 
 
 async def stop(jid):
+    """Comes back when the turn is over and the conversation is in its file."""
     turn = WORKING.get(jid)
     if turn:
         turn.stopped = True
         await turn.end()
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(turn.over.wait(), 5)
 
 
 def drop(jid):

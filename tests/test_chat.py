@@ -1,16 +1,20 @@
 """The chat panel, with scripts in the place of Claude Code and Codex, and the real tool server."""
+import asyncio
 import importlib
 import json
 import os
 import shutil
+import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from conftest import commands, stand_ins
+from mechdraw import children
 from mechdraw.standards import Options
-from mechdraw.web import tools
+from mechdraw.web import assistant, tools
 
 HERE = {"X-Mechdraw": "1"}
 BOTH = pytest.mark.parametrize("who", ["claude-code", "codex"])
@@ -173,8 +177,8 @@ def test_a_view_is_tried_proposed_accepted_and_drawn(web, job, who):
     items = say(web, job, "\n".join([tried(part, change), 'CALL look {"trial": true, "zone": "A1-B3"}', proposed("More views", change)]), who)
     facts = json.loads(seen(web, job, "answers")[0]["text"].removesuffix(" PICTURE"))
     assert facts["errors"] == dict(before=0, now=0) and "left" in facts["views"] and seen(web, job, "answers")[1]["text"].startswith("PICTURE")
-    card = items[-1]
-    assert card["kind"] == "change" and card["state"] == "open" and card["picture"] and card["part"] == part and "views: front, top, left" in card["lines"][0]
+    [card] = [i for i in items if i["kind"] == "change"]
+    assert card["state"] == "open" and card["picture"] and card["part"] == part and "views: front, top, left" in card["lines"][0]
     assert man.read_bytes() == before                    # nothing has changed yet
     picture = web.get(f"/api/jobs/{job}/chat/{card['id']}.png")
     assert picture.content[:4] == b"\x89PNG" and picture.headers["cache-control"] == "no-store"                 # the next conversation has a C1 too
@@ -333,6 +337,22 @@ def test_stop_ends_the_trial_drawing_too(web, job, who):
     assert not c["busy"] and c["items"][-1] == dict(kind="note", text="Stopped")
     time.sleep(0.5)
     assert not here()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="There everything ends at once")
+def test_stop_waits_for_what_the_tools_have_to_end(tmp_path):
+    """The program is gone at once, its tools need a moment."""
+    tool = "import signal, sys, time\nsignal.signal(signal.SIGTERM, lambda *_: (time.sleep(0.4), open('ended', 'w').close(), sys.exit()))\nopen('ready', 'w').close()\ntime.sleep(20)"
+    program = f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {tool!r}])\ntime.sleep(20)"
+
+    async def go():
+        p = children.hold(await asyncio.create_subprocess_exec(sys.executable, "-c", program, cwd=tmp_path, **children.apart()))
+        while not (tmp_path / "ready").exists():
+            await asyncio.sleep(0.02)
+        assert children.left(p)
+        await assistant.Turn.end(SimpleNamespace(process=p))
+        assert (tmp_path / "ended").exists() and not children.left(p)
+    asyncio.run(go())
 
 
 @pytest.mark.parametrize("who, sign_in, update", [("claude-code", "Type claude in a terminal", "claude update"), ("codex", "Type codex login in a terminal", "codex update")])

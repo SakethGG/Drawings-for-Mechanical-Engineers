@@ -91,6 +91,17 @@ def end(p, politely=False):
         pass
 
 
+def left(p):
+    """Whether something of a program that was started with `apart` still runs, be it only what it has started."""
+    if WINDOWS:
+        return bool(p.job.left())
+    try:
+        os.killpg(p.pid, 0)
+        return True
+    except (ProcessLookupError, PermissionError):        # a Mac says the second when all of it has ended just now
+        return False
+
+
 def run(cmd, timeout, **more):
     """subprocess.run with what the program writes, as text. On Windows something that it has started would keep the pipes open after the time is up, so there all of it ends."""
     text = dict(encoding="utf-8", errors="replace")

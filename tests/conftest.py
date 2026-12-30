@@ -63,7 +63,7 @@ def stand_ins(where, mp):
 
 def commands():
     """The command lines of everything that runs now."""
-    cmd = ["ps", "-axo", "command"] if os.name != "nt" else ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }"]
+    cmd = ["ps", "-axwwo", "command"] if os.name != "nt" else ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }"]
     return subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace").stdout.splitlines()
 
 
