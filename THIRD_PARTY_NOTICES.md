@@ -10,7 +10,7 @@ Mechdraw itself is under the MIT licence, see [`LICENSE`](LICENSE). These files 
 The Python packages in `requirements.txt` are installed from PyPI and are not part of this repository. The geometry kernel
 Open CASCADE is LGPL 2.1 with an exception; its Python binding (OCP) is Apache 2.0.
 
-The Mac application ([`docs/APP.md`](docs/APP.md)) does contain them, together with Python. [`packaging/licences`](packaging/licences/README.md) lists what is inside and under which
-licence, and where the source of the LGPL libraries is. The same folder is in the application, in `Contents/Resources/licences`.
+The applications for Mac and Windows ([`docs/APP.md`](docs/APP.md)) do contain them, together with Python. [`packaging/licences`](packaging/licences/README.md) lists what is inside and under
+which licence, and where the source of the LGPL libraries is. The same folder is in each application.
 
 The drawings that were studied for `docs/REFERENCE_PATTERNS.md` are linked there, and none of them is included.
