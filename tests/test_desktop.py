@@ -6,6 +6,9 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from conftest import ROOT
 from mechdraw import desktop
+from mechdraw.files import put_in_place
 
 LOCAL = {"X-Mechdraw": "1"}
 
@@ -96,9 +100,55 @@ def test_the_folder_of_the_person(tmp_path, monkeypatch):
     assert (where / "data" / "mine").read_text() == "drawing" and not (where / "docs" / "old.md").exists()
     for f in ("AGENTS.md", "CLAUDE.md", "docs/DRAFTING_RULES.md", ".claude/skills/cad-drawings/SKILL.md"):
         assert (where / f).read_bytes() == (ROOT / f).read_bytes()
-    if os.name != "nt":
-        r = subprocess.run([where / ".venv" / "bin" / "python", "-c", "import sys; print(sys.executable, sys.argv[1])", "a b"], capture_output=True, text=True)
-        assert r.stdout.strip() == f"{sys.executable} a b"
+    python = where / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    r = subprocess.run([python, "-c", "import sys; print(sys.base_prefix, sys.argv[1])", "a b"], capture_output=True, text=True)
+    assert r.stdout.strip() == f"{sys.base_prefix} a b"
+    settings = where / ".venv" / "pyvenv.cfg"
+    if settings.is_file():                               # Windows: made again only when the application is another one
+        good = settings.read_text(encoding="utf-8")
+        settings.write_text("home = C:\\elsewhere\n", encoding="utf-8")
+        desktop.furnish(where)
+        assert settings.read_text(encoding="utf-8") == good
+        (where / ".venv" / "mine").touch()
+        desktop.furnish(where)
+        assert (where / ".venv" / "mine").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="elsewhere the system starts an application only once")
+def test_a_second_start_waits_for_the_end_of_the_first():
+    """The window of the first is closed, but it is still ending its drawings."""
+    from mechdraw import windows
+    name = f"Mechdraw test {os.getpid()}"
+    first = subprocess.Popen([sys.executable, "-c", f"from mechdraw import windows; print(windows.only_one({name!r}), flush=True); input()"], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert first.stdout.readline().strip() == "True"
+    threading.Timer(1.5, first.communicate, ["\n"]).start()
+    t = time.time()
+    assert windows.only_one(name, 30) and 1 < time.time() - t < 20
+
+
+def test_the_setup_knows_the_name_that_the_application_uses():
+    """Otherwise it would replace files while Mechdraw is open."""
+    line = lambda file, pattern: re.search(pattern, (ROOT / file).read_text(encoding="utf-8"), re.M)[1]
+    assert line("packaging/windows.iss", r"^AppMutex=(.+)$") == line("mechdraw/windows.py", r'^NAME = "(.+?)"')
+
+
+def test_a_file_is_replaced_while_somebody_reads_it(tmp_path, monkeypatch):
+    """Windows says no until the other one has finished."""
+    new, old, tries, replace = tmp_path / "new", tmp_path / "old", [], Path.replace
+
+    def busy(self, to):
+        tries.append(to)
+        if len(tries) < 4:
+            raise PermissionError
+        return replace(self, to)
+    monkeypatch.setattr(Path, "replace", busy)
+    new.write_text("new"), old.write_text("old")
+    put_in_place(new, old)
+    assert old.read_text() == "new" and len(tries) == 4
+    monkeypatch.setattr(time, "sleep", lambda s: tries.clear())                       # now the other one never finishes
+    tries.clear()
+    with pytest.raises(PermissionError):
+        put_in_place(old, new)
 
 
 def test_the_server_inside(tmp_path):
@@ -132,6 +182,8 @@ def test_the_licences_in_the_application_are_explained():
     folder = ROOT / "packaging" / "licences"
     page, build, lock = ((folder / f).read_text(encoding="utf-8") for f in ("README.md", "../build_mac.py", "../requirements.lock"))
     assert set(re.findall(r"\]\(([^)/]+\.txt)\)", page)) == {p.name for p in folder.glob("*.txt")}
-    assert all(name in page for name in ast.literal_eval(re.search(r"^BARE = (\{.*\})", build, re.M)[1]))
+    listed = lambda name, text: ast.literal_eval(re.search(rf"^{name} = (\{{.*?\}})", text, re.M | re.S)[1])
+    assert all(name in page for name in listed("BARE", build))
+    assert set(listed("NAMES", (folder / "../build_windows.py").read_text(encoding="utf-8")).values()) <= listed("KERNEL", build)
     kernel = re.search(r"^cadquery-ocp-novtk==(\d+\.\d+\.\d+)", lock, re.M)[1]
     assert f"Open CASCADE {kernel}" in page and f"/V{kernel.replace('.', '_')}" in page                        # its source has to be the one that is built in
