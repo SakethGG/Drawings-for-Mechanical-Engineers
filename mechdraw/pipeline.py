@@ -31,7 +31,11 @@ def apply_overrides(asm, opts):
 def inspect(path, name=""):
     """What is in the file: for the web form and for agents planning a job."""
     asm = load_step(path, name)
-    return asm, dict(
+    return asm, facts(asm)
+
+
+def facts(asm):
+    return dict(
         name=asm.name, instances=len(asm.instances), unique=len(asm.parts),
         parts=[dict(id=p.id, item=p.item, number=p.number, name=p.name, qty=p.qty, kind=p.kind, category=p.category,
                     size=[round(x, 2) for x in p.size], volume=round(p.volume, 2), faces=p.faces,

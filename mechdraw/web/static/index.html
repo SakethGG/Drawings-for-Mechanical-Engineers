@@ -18,6 +18,7 @@
   <ol class="steps" aria-label="Progress">
     <li data-step="upload">Upload</li><li data-step="setup">Set up</li><li data-step="sheets">Drawings</li>
   </ol>
+  <b class="steps mode" id="mode" hidden>CAD Viewer</b>
   <div class="bar-actions" id="bar-actions"></div>
 </header>
 
@@ -49,13 +50,34 @@
         <span class="wide"><small>TITLE</small><b id="drop-title">DROP A STEP FILE HERE</b></span>
         <span><small>FORMAT</small>.STEP / .STP</span><span><small>LIMIT</small><span id="limit">300 MB</span></span>
         <span class="wide go">Choose a file</span>
+        <button class="wide cad" id="cad-pick" type="button"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4 27 10v12l-11 6-11-6V10zM5 10l11 6 11-6M16 16v12"/></svg><span><small>ONLY LOOK AT A MODEL</small>CAD Viewer</span></button>
       </span>
     </label>
+    <input type="file" id="cad-file" hidden>
     <section id="mine" aria-labelledby="mine-title" hidden>
       <div class="mine-head"><h2 id="mine-title">Your drawings</h2><span class="hint" id="mine-hint"></span></div>
       <ul id="mine-list"></ul>
       <button class="link" id="mine-all" type="button">Show all</button>
     </section>
+  </section>
+
+  <!-- only looking -->
+  <section id="cad" class="screen" hidden>
+    <div class="tree">
+      <div class="tree-head"><h2 id="cad-name"></h2><p id="cad-facts"></p><p class="hint" id="cad-unit" hidden>This file does not say in which unit it is.</p><input id="cad-find" type="search" placeholder="Find a part" aria-label="Find a part"></div>
+      <ul id="cad-tree" aria-label="Parts"></ul>
+      <div class="tree-foot" id="cad-about" aria-live="polite"></div>
+    </div>
+    <div class="stage3d" id="stage-cad">
+      <div class="tools cad-tools" id="cad-tools" role="toolbar" aria-label="What to do with parts"></div>
+      <div class="tools cad-views">
+        <button type="button" data-side="iso">Iso</button><button type="button" data-side="front">Front</button><button type="button" data-side="back">Back</button><button type="button" data-side="left">Left</button><button type="button" data-side="right">Right</button><button type="button" data-side="top">Top</button><button type="button" data-side="bottom">Bottom</button><hr>
+        <button type="button" id="cad-fit" title="Show everything, or what is selected (F)">Fit</button><button type="button" id="cad-up" title="Which axis of the model points up. Click to change it"></button>
+        <label class="explode">Explode <input type="range" id="cad-explode" min="0" max="100" value="0"></label>
+      </div>
+      <p class="nogl" id="cad-wait">Loading the model</p>
+      <p class="nogl" id="cad-nogl" hidden>This browser cannot show 3D models.</p>
+    </div>
   </section>
 
   <!-- 2. set up -->

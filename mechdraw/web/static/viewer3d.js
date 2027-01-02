@@ -1,12 +1,21 @@
-// 3D preview: orbit, highlight a part, pull the assembly apart.
+// 3D preview: orbit, highlight a part, pull the assembly apart. The CAD Viewer builds on it, see bench.js.
 import * as THREE from './vendor/three.module.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 
-const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+function bytes(s) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(s).buffer;
+  const t = atob(s), out = new Uint8Array(t.length);
+  for (let i = 0; i < t.length; i++) out[i] = t.charCodeAt(i);
+  return out.buffer;
+}
+const SIDES = { iso: [1, 0.8, 1], front: [0, 0, 1], back: [0, 0, -1], top: [0, 1, 0.001], bottom: [0, -1, 0.001], right: [1, 0, 0], left: [-1, 0, 0] };
 
+export { THREE };
 export class Viewer {
   constructor(el, onPick) {
     this.el = el;
+    this.onPick = onPick;
+    this.away = 3.9;                                     // how far the eye stays from a model, in radii of it
     this.gl = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.gl.setPixelRatio(Math.min(devicePixelRatio, 2));
     el.prepend(this.gl.domElement);
@@ -27,7 +36,7 @@ export class Viewer {
     let down = null;
     this.gl.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
     this.gl.domElement.addEventListener('pointerup', e => {
-      if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4) onPick?.(this.hit(e));
+      if (down && !e.button && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4) this.click(e);
     });
     this.alive = true;
     const loop = () => {
@@ -35,7 +44,7 @@ export class Viewer {
       requestAnimationFrame(loop);
       if (this.el.offsetParent === null) return;
       this.ctl.update();
-      if (this.dirty) { this.dirty = false; this.gl.render(this.scene, this.cam); }
+      if (this.dirty) { this.dirty = false; this.render(); }
     };
     loop();
   }
@@ -66,9 +75,8 @@ export class Viewer {
     for (const i of data.instances) {
       const { g, e, mat, line } = geo[i.part];
       const o = new THREE.Group();
-      const m = new THREE.Mesh(g, mat);
-      m.userData.part = i.part;
-      o.add(m, new THREE.LineSegments(e, line));
+      const m = new THREE.Mesh(g, mat), lines = new THREE.LineSegments(e, line);
+      o.add(m, lines);
       const inner = new THREE.Group();
       inner.matrixAutoUpdate = false;
       inner.matrix.fromArray(i.m);
@@ -79,33 +87,60 @@ export class Viewer {
       g.computeBoundingBox();
       const b = g.boundingBox.clone().applyMatrix4(inner.matrix);
       box.union(b);
-      this.items.push({ outer, c: b.getCenter(new THREE.Vector3()), part: i.part });
+      m.userData.i = this.items.length;
+      this.items.push({ outer, inner: o, mesh: m, lines, box: b, c: b.getCenter(new THREE.Vector3()), part: i.part });
     }
     const c = box.getCenter(new THREE.Vector3());
-    for (const i of this.items) i.dir = i.c.clone().sub(c);
-    this.center = c.clone().applyEuler(this.root.rotation);
-    this.radius = box.getSize(new THREE.Vector3()).length() / 2 || 1;
-    this.cam.near = this.radius / 100;
-    this.cam.far = this.radius * 60;
+    for (const i of this.items) i.way = i.c.clone().sub(c).multiplyScalar(1.4);      // where it goes when the model is pulled apart
     this.look('iso');
     this.resize();
   }
 
+  /** Puts an item where it belongs now. */
+  place(i) { i.outer.position.copy(i.way).multiplyScalar(this.spread); }
+  boxOf(i) { return i.box.clone().translate(i.outer.position); }
+  shown() { return this.items; }
+
+  /** The sphere around these items. */
+  ball(items = this.shown()) {
+    const b = new THREE.Box3();
+    for (const i of items.length ? items : this.items) b.union(this.boxOf(i));
+    this.root.updateMatrixWorld();
+    const s = b.applyMatrix4(this.root.matrixWorld).getBoundingSphere(new THREE.Sphere());
+    s.radius ||= 1;
+    return s;
+  }
+
+  /** To call when parts have moved. seen: the sphere around all of them, hidden ones too. */
+  measure() { return this.seen = this.ball(this.items); }
+
   look(name) {
-    const d = { iso: [1, 0.8, 1], front: [0, 0, 1], top: [0, 1, 0.001], right: [1, 0, 0] }[name];
-    const v = new THREE.Vector3(...d).normalize();
-    this.ctl.target.copy(this.center);
-    this.cam.position.copy(this.center).addScaledVector(v, this.radius * (1 + 0.9 * (this.spread || 0)) * 3.9);
-    this.cam.updateProjectionMatrix();
+    this.measure();
+    this.face(new THREE.Vector3(...SIDES[name]), this.ball());
+  }
+  /** Looks at a sphere from the direction v. */
+  face(v, ball) {
+    this.ctl.target.copy(ball.center);
+    this.cam.position.copy(ball.center).addScaledVector(v.normalize(), ball.radius * this.away);
     this.dirty = true;
   }
 
   explode(t) {
-    const k = (1 + 0.9 * t) / (1 + 0.9 * (this.spread || 0));       // step back as the parts spread
-    this.cam.position.sub(this.ctl.target).multiplyScalar(k).add(this.ctl.target);
     this.spread = t;
-    for (const i of this.items) i.outer.position.copy(i.dir).multiplyScalar(t * 1.4);
+    for (const i of this.items) this.place(i);
+    const was = this.seen, now = this.measure();                                  // step back as the parts spread
+    const off = this.cam.position.clone().sub(this.ctl.target).multiplyScalar(now.radius / was.radius);
+    this.ctl.target.add(now.center).sub(was.center);
+    this.cam.position.copy(this.ctl.target).add(off);
     this.dirty = true;
+  }
+
+  render() {
+    const far = this.cam.position.distanceTo(this.ctl.target), r = this.seen?.radius || 1;
+    this.cam.near = Math.max(far / 100, r / 2000);
+    this.cam.far = this.cam.position.distanceTo(this.seen?.center || this.ctl.target) + r * 4;
+    this.cam.updateProjectionMatrix();
+    this.gl.render(this.scene, this.cam);
   }
 
   highlight(id) {
@@ -119,11 +154,17 @@ export class Viewer {
     this.dirty = true;
   }
 
-  hit(e) {
+  click(e) { const h = this.hit(e); this.onPick?.(h ? this.items[h.object.userData.i].part : null); }
+
+  /** Where the pointer is, from -1 to 1. */
+  at(e) {
     const r = this.gl.domElement.getBoundingClientRect();
+    return new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2);
+  }
+  hit(e) {
     const ray = new THREE.Raycaster();
-    ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.cam);
-    return ray.intersectObjects(this.root.children, true).find(h => h.object.userData.part)?.object.userData.part || null;
+    ray.setFromCamera(this.at(e), this.cam);
+    return ray.intersectObjects(this.shown().map(i => i.mesh), false)[0] || null;
   }
 
   resize() {

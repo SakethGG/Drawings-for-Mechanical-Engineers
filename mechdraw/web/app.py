@@ -2,7 +2,7 @@
 build the parts again from their sheets, let it review the set, and decide about what it suggests.
 
 Every job is a folder (input.step, parts.json, model.json.gz, options.json, out/, job.json), so results survive
-a restart. Geometry work runs in child processes: a bad file can crash a child but not the server.
+a restart. What was opened in the CAD Viewer is a job too: its file may have another format, and only a STEP file with solids can be drawn. Geometry work runs in child processes: a bad file can crash a child but not the server.
 
 There is no login. The server listens on 127.0.0.1 unless told otherwise; put it behind your own
 authentication before you expose it. What uses an API key or the plan of a person works only on the computer that runs the server.
@@ -10,6 +10,7 @@ authentication before you expose it. What uses an API key or the plan of a perso
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import math
 import mimetypes
@@ -30,7 +31,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import __version__, approval, children, edit, rebuild
+from .. import __version__, approval, children, edit, rebuild, viewer
 from ..ai import programs
 from ..ai.programs import PROGRAMS
 from ..ai.providers import OWN_ADDRESS, PROVIDERS, AIError, connect
@@ -46,6 +47,7 @@ WINDOW = None                                            # the window of the app
 MAX_BYTES = int(float(os.environ.get("MECHDRAW_MAX_MB", "300")) * 1024 * 1024)
 KEEP_HOURS = float(os.environ.get("MECHDRAW_KEEP_HOURS", "168"))
 REVIEW_LIMIT = float(os.environ.get("MECHDRAW_REVIEW_SECONDS", "7200"))     # also for a rebuild
+APART_LIMIT = float(os.environ.get("MECHDRAW_APART_SECONDS", "120"))         # to find out how a model comes apart
 READ_LIMIT = float(os.environ.get("MECHDRAW_READ_SECONDS", "600"))
 DRAW_LIMIT = float(os.environ.get("MECHDRAW_DRAW_SECONDS", "3600"))
 EXAMPLES = {"bearing_unit": ("Bearing unit", ROOT / "examples" / "bearing_unit.step"),
@@ -56,7 +58,9 @@ NEXT = "options.next.json"                               # options that become t
 JOB_ID = re.compile(r"[A-Za-z0-9_-]{16}")
 PROGRESS = re.compile(r"\s*(\d+)%\s+(.*)")
 SLOTS = asyncio.Semaphore(int(os.environ.get("MECHDRAW_JOBS", "1")))
+LOOKS = asyncio.Semaphore(2)                             # to open a model in the CAD Viewer takes seconds, so it does not wait for a set that is being drawn
 RUNNING: dict[str, asyncio.subprocess.Process | None] = {}
+APART: dict[str, asyncio.Task] = {}                      # models that are being taken apart for the CAD Viewer
 CANCELLED: set[str] = set()
 GONE: set[str] = set()                                   # deleted by the person
 TASKS: set = set()
@@ -131,13 +135,14 @@ async def run(jid, kind, ai=None):
     For a single sheet it holds the part. card: the change from the chat that is carried out by this. wish: who builds the parts again when the set is drawn."""
     d, then = DATA / jid, None
     try:
-        async with SLOTS:
+        async with LOOKS if kind == "read" and read(d).get("view") else SLOTS:
             if not d.exists() or jid in CANCELLED:
                 return
-            name, model, out, options = read(d)["name"], str(d / "input.step"), str(d / "out"), str(d / "options.json")
+            j = read(d)
+            name, model, out, options = j["name"], str(d / "input.step"), str(d / "out"), str(d / "options.json")
             if kind == "read":
-                save(d, state="reading", progress=0.05, message="Reading the STEP file")
-                code, err = await child(jid, ["mechdraw.web.worker", str(d), name], READ_LIMIT)
+                save(d, state="reading", progress=0.05, message="Reading the file")
+                code, err = await child(jid, ["mechdraw.web.worker", str(d), "view" if j.get("view") else "draw", name], READ_LIMIT)
                 good = code == 0 and (d / "parts.json").exists()
                 after = "ready"
             elif kind in ON_A_SET:
@@ -237,7 +242,8 @@ async def lifespan(app):
             save(d, state="done" if read(d).get("task") in ON_A_SET else "failed", error="The server was restarted while this job was running. Start it again.")
     t = asyncio.create_task(housekeeping())
     yield
-    t.cancel()
+    for q in (t, *APART.values()):
+        q.cancel()
     await assistant.stop_all()
     for p in RUNNING.values():
         kill(p)
@@ -283,11 +289,12 @@ def meta(request: Request):
                            "STAINLESS STEEL 304", "STAINLESS STEEL 316", "CAST IRON EN-GJL-250", "BRASS", "BRONZE", "COPPER",
                            "TITANIUM TI-6AL-4V", "ABS", "PLA", "PETG", "NYLON PA12", "POM (DELRIN)", "PEEK", "POLYCARBONATE", "RUBBER"],
                 weighed=sorted(DENSITY), keep_hours=KEEP_HOURS if math.isfinite(KEEP_HOURS) else None, app=bool(WINDOW), at_home=at_home(request),
-                examples=[dict(id=k, name=n) for k, (n, p) in EXAMPLES.items() if p.exists()])
+                viewer=list(viewer.FORMATS), examples=[dict(id=k, name=n) for k, (n, p) in EXAMPLES.items() if p.exists()])
 
 
 @app.post("/api/jobs", status_code=201)
-async def create(file: UploadFile | None = File(None), example: str = Form("")):
+async def create(file: UploadFile | None = File(None), example: str = Form(""), view: bool = Form(False)):
+    """view: only to look at it, in the CAD Viewer. That opens more formats than can be drawn."""
     jid = secrets.token_urlsafe(12)
     d = DATA / jid
     if example:
@@ -299,16 +306,20 @@ async def create(file: UploadFile | None = File(None), example: str = Form("")):
         fname = src.name
     else:
         if file is None or not file.filename:
-            raise HTTPException(422, "Choose a STEP file first")
+            raise HTTPException(422, "Choose a file first")
         fname = Path(file.filename.replace("\\", "/")).name[:120]
-        if Path(fname).suffix.lower() not in (".step", ".stp"):
+        ending = Path(fname).suffix.lower()
+        step = ending in (".step", ".stp")
+        if view and (why := viewer.refused(fname)):
+            raise HTTPException(415, why)
+        if not view and not step:
             raise HTTPException(415, "Only STEP files (.step, .stp) can be read. In your CAD program, use Save As or Export and choose STEP AP214 or AP242.")
         d.mkdir(parents=True)
         size = 0
         try:
-            with open(d / "input.step", "wb") as out:
+            with open(d / ("input.step" if step else "input" + ending), "wb") as out:
                 while chunk := await file.read(1 << 20):
-                    if not size and b"ISO-10303-21" not in chunk[:4096]:
+                    if step and not size and b"ISO-10303-21" not in chunk[:4096]:
                         raise HTTPException(415, "This file has a STEP extension, but its content is not a STEP file.")
                     size += len(chunk)
                     if size > MAX_BYTES:
@@ -320,7 +331,7 @@ async def create(file: UploadFile | None = File(None), example: str = Form("")):
             shutil.rmtree(d, ignore_errors=True)
             raise
         name = re.sub(r"[_\s]+", " ", Path(fname).stem).strip()[:60] or "Assembly"
-    save(d, True, id=jid, name=name, file=fname, created=time.time(), state="queued", progress=0, message="Waiting for a free slot", error="")
+    save(d, True, id=jid, name=name, file=fname, view=view, created=time.time(), state="queued", progress=0, message="Waiting for a free slot", error="")
     start(jid, "read")
     return status(jid)
 
@@ -333,7 +344,7 @@ def jobs():
         try:
             if JOB_ID.fullmatch(d.name) and (d / "job.json").is_file():
                 j, n = read(d), sorted(p.name for p in (d / "out" / "png").glob("*.png"))
-                out.append({k: j.get(k) for k in ("id", "name", "file", "state")} | dict(changed=when(d), sheets=len(n), picture=f"png/{n[0]}" if n else None))
+                out.append({k: j.get(k) for k in ("id", "name", "file", "state", "view")} | dict(changed=when(d), sheets=len(n), picture=f"png/{n[0]}" if n else None))
         except (OSError, ValueError):                    # just being deleted
             continue
     return sorted(out, key=lambda j: -j["changed"])
@@ -372,6 +383,38 @@ def model(jid: str):
     return FileResponse(f, media_type="application/json", headers={"Content-Encoding": "gzip", "Cache-Control": "private, max-age=86400"})
 
 
+@app.get("/api/jobs/{jid}/apart")
+async def apart(jid: str):
+    """How far each instance of the model moves when it is taken apart, for the CAD Viewer: {"offsets": [[x, y, z]]}, or null when it has too many parts.
+    The first time this takes a moment, because the real order of taking it apart is worked out."""
+    d = folder(jid)
+    if not (d / "model.json.gz").is_file() or not (d / "parts.json").is_file():
+        raise HTTPException(404, "The 3D preview is not ready")
+    f = d / "explode.json"
+    if not f.is_file():
+        if jid not in APART:
+            APART[jid] = t = asyncio.create_task(take_apart(d))
+            t.add_done_callback(lambda _: APART.pop(jid, None))
+        await asyncio.shield(APART[jid])                 # a page that is closed does not stop it: the next one gets the result
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except OSError:                                      # it did not work, or the job was deleted
+        return dict(offsets=None)
+
+
+async def take_apart(d):
+    """Runs next to the drawings, which have a queue of their own. Whatever goes wrong, the page has another way to pull a model apart."""
+    p = children.hold(await asyncio.create_subprocess_exec(sys.executable, "-m", "mechdraw.web.worker", str(d), "apart", cwd=ROOT, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                                                           stderr=asyncio.subprocess.DEVNULL, env={**os.environ, "PYTHONUTF8": "1"}, **children.apart()))
+    try:
+        await asyncio.wait_for(p.wait(), APART_LIMIT)
+    except asyncio.TimeoutError:
+        with contextlib.suppress(OSError):               # so that nobody waits for it again
+            (d / "explode.json").write_text('{"offsets": null}', encoding="utf-8")
+    finally:
+        kill(p)
+
+
 def wished(request: Request, rebuild_by: str = Query("", max_length=40), rebuild_model: str = Query("", max_length=200), rebuild_url: str = Query("", max_length=300)):
     """What shall follow as soon as a set is drawn. ?rebuild_by=codex: that program, or a service with a key, builds the parts again from the new sheets."""
     if not rebuild_by:
@@ -389,6 +432,8 @@ async def draw(jid: str, request: Request, wish: dict | None = Depends(wished)):
         raise HTTPException(409, "This job is still running")
     if not (d / "parts.json").exists():
         raise HTTPException(409, "The STEP file has not been read yet")
+    if not json.loads((d / "parts.json").read_text(encoding="utf-8")).get("drawable", True):
+        raise HTTPException(409, "Drawings need the solid bodies of a STEP file. This file can only be looked at")
     raw = await request.body()
     if len(raw) > 1 << 20:
         raise HTTPException(413, "The options are too large")

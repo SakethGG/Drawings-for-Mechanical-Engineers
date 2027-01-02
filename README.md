@@ -64,6 +64,12 @@ start page. It also lists **your drawings**, to open or delete them.
 | Windows | The application and its setup on Windows 11 (with an ARM processor), Windows Server 2022 and 2025. `Start-Windows.bat` and all tests with Python 3.11, 3.13 and 3.14 on Windows Server 2025. All of this on computers of GitHub, [after every change](https://github.com/SakethGG/Drawings-for-Mechanical-Engineers/actions/workflows/windows.yml) |
 | Mac | Python 3.13 on an Apple processor, all tests, and the application. Not tested on a Mac with an Intel processor |
 
+### Only looking at a model
+
+The **CAD Viewer** is in the title block of the sheet on the start page, under *Choose a file*. It opens STEP, IGES, BREP, STL, OBJ, PLY, 3MF and glTF
+files. Select, hide, move and rotate parts, and pull the model apart with a slider. A STEP file goes from there to the drawings with one click. See
+[`docs/VIEWER.md`](docs/VIEWER.md).
+
 ### By hand
 
 ```bash
@@ -90,7 +96,7 @@ docker run --rm -p 127.0.0.1:8000:8000 -v mechdraw-data:/data mechdraw
 ## What it reads
 
 One STEP file (`.step`, `.stp`) with solid bodies. Every CAD program can export it. Native SolidWorks, Inventor, Fusion,
-Creo or CATIA files cannot be read directly.
+Creo or CATIA files cannot be read directly. The CAD Viewer opens [more formats](docs/VIEWER.md), but only for looking.
 
 ## What it draws
 
@@ -150,6 +156,7 @@ is a skill: [`.claude/skills/cad-drawings/SKILL.md`](.claude/skills/cad-drawings
 | [`docs/AI_REVIEW.md`](docs/AI_REVIEW.md) | The AI review, and how suggestions are accepted |
 | [`docs/CHAT.md`](docs/CHAT.md) | The chat with Claude or Codex: how to set it up, what they can do, and what leaves your computer |
 | [`docs/REBUILD.md`](docs/REBUILD.md) | The rebuild test |
+| [`docs/VIEWER.md`](docs/VIEWER.md) | The CAD Viewer |
 | [`docs/APP.md`](docs/APP.md) | The applications for Mac and Windows |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How the code works |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | What is planned |

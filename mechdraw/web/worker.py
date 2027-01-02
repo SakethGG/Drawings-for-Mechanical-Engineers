@@ -1,4 +1,9 @@
-"""Reads an uploaded STEP file in its own process: parts list plus a light mesh for the 3D preview."""
+"""Reads an uploaded file in its own process: parts list plus a light mesh for the 3D preview and the CAD Viewer.
+
+    python -m mechdraw.web.worker FOLDER draw NAME       a STEP file to draw: writes model.json.gz and parts.json
+    python -m mechdraw.web.worker FOLDER view NAME       the same for any file that the CAD Viewer opens
+    python -m mechdraw.web.worker FOLDER apart           finds out how the model comes apart: writes explode.json
+"""
 from __future__ import annotations
 
 import base64
@@ -9,70 +14,63 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import raster
+from .. import viewer
 from ..children import end_children_with_me
-from ..loader import LoadError
-from ..pipeline import inspect
+from ..files import put_in_place
+from ..loader import LoadError, load_step
+from ..pipeline import facts
 
 
-def _edges(shape):
-    """Part outlines as line segments, so the preview reads like CAD and not like a triangle mesh."""
-    from OCP.BRepAdaptor import BRepAdaptor_Curve
-    from OCP.GeomAbs import GeomAbs_Line
-    from OCP.TopAbs import TopAbs_EDGE
-    from OCP.TopoDS import TopoDS
-    from ..loader import explore
-    seen, out = set(), []
-    for e in explore(shape, TopAbs_EDGE):
-        if hash(e) in seen:
-            continue
-        seen.add(hash(e))
-        try:
-            c = BRepAdaptor_Curve(TopoDS.Edge_s(e))
-            a, b = c.FirstParameter(), c.LastParameter()
-            if not (abs(a) < 1e90 and abs(b) < 1e90):
-                continue
-            p = [c.Value(t) for t in np.linspace(a, b, 2 if c.GetType() == GeomAbs_Line else 17)]
-        except Exception:
-            continue
-        p = [(q.X(), q.Y(), q.Z()) for q in p]
-        for q, r in zip(p, p[1:]):
-            out += [q, r]
-        if len(out) > 40000:
-            break
-    return np.array(out, np.float32).reshape(-1, 3)
-
-
-def model(asm):
+def packed(m):
+    """The same with the numbers as text, for JSON."""
     b64 = lambda a, t: base64.b64encode(np.ascontiguousarray(a, t).tobytes()).decode()
-    parts = []
-    for p in asm.parts:
-        V, T = raster.mesh(p.shape, 0.004, 0.35)
-        parts.append(dict(id=p.id, color=[round(float(c), 3) for c in p.color], v=b64(V, np.float32), t=b64(T, np.uint32),
-                          e=b64(_edges(p.shape), np.float32)))
-    inst = []
-    for i in asm.instances:
-        M = raster.matrix(i.trsf)
-        inst.append(dict(part=i.part.id, m=[round(float(v), 6) for v in np.vstack([M, [0, 0, 0, 1]]).T.reshape(-1)]))
-    return dict(up=asm.up, parts=parts, instances=inst)
+    return m | dict(parts=[{k: v for k, v in p.items() if k not in "VTE"} | dict(v=b64(p["V"], np.float32), t=b64(p["T"], np.uint32), e=b64(p["E"], np.float32)) for p in m["parts"]])
 
 
-def main(folder, name):
-    end_children_with_me()
-    d = Path(folder)
-    print("   20%  Reading the STEP file", file=sys.stderr, flush=True)
+def source(d):
+    """The file that was uploaded."""
+    return next(f for f in sorted(d.glob("input.*")) if f.suffix in viewer.FORMATS)
+
+
+def read(d, name, view):
+    print("   20%  Reading the file" if view else "   20%  Reading the STEP file", file=sys.stderr, flush=True)
     try:
-        asm, info = inspect(d / "input.step", name)
+        if view:
+            m, info = viewer.read(source(d), name)
+        else:
+            loose = []
+            asm = load_step(source(d), name, loose)
+            if not asm.parts:
+                raise LoadError("No solid bodies were found. The file may hold only surfaces or a mesh; export solids. The CAD Viewer can show it as it is.")
+            m, info = None, facts(asm)
     except (LoadError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    print(f"   65%  Found {len(asm.parts)} unique parts", file=sys.stderr, flush=True)
+    print(f"   65%  Found {info['unique']} unique parts", file=sys.stderr, flush=True)
     with gzip.open(d / "model.json.gz", "wt", encoding="utf-8", compresslevel=5) as f:
-        json.dump(model(asm), f, separators=(",", ":"))
+        json.dump(packed(m or viewer.of_assembly(asm, loose)), f, separators=(",", ":"))
     (d / "parts.json").write_text(json.dumps(info), encoding="utf-8")
     print("  100%  Ready", file=sys.stderr, flush=True)
     return 0
 
 
+def apart(d):
+    with gzip.open(d / "model.json.gz", "rt", encoding="utf-8") as f:
+        m = json.load(f)
+    numbers = lambda s, t: np.frombuffer(base64.b64decode(s), t).reshape(-1, 3)
+    parts = {p["id"]: (numbers(p["v"], np.float32).astype(float), numbers(p["t"], np.uint32).astype(int)) for p in m["parts"]}
+    kinds = {p["id"]: p.get("category", "") for p in json.loads((d / "parts.json").read_text(encoding="utf-8"))["parts"]}
+    off = viewer.apart(parts, [(i["part"], np.array(i["m"]).reshape(4, 4).T) for i in m["instances"]], kinds)
+    t = d / "explode.json.tmp"
+    t.write_text(json.dumps(dict(offsets=off)), encoding="utf-8")
+    put_in_place(t, d / "explode.json")
+    return 0
+
+
+def main(folder, task, name=""):
+    end_children_with_me()
+    return apart(Path(folder)) if task == "apart" else read(Path(folder), name, task == "view")
+
+
 if __name__ == "__main__":
-    sys.exit(main(*sys.argv[1:3]))
+    sys.exit(main(*sys.argv[1:]))

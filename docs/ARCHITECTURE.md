@@ -70,12 +70,13 @@ and the tests all call it.
 | `children.py` | How other programs are started and ended: without a window of their own, and together with everything that they have started |
 | `files.py` | Replaces a file in one step (`put_in_place`) and deletes files and folders (`take_away`), also while somebody uses them, which Windows does not like |
 | `web/app.py`, `web/worker.py` | FastAPI server and the process that reads an upload |
+| `viewer.py`, `meshes.py` | The CAD Viewer: `viewer.read` turns any file that it opens into parts, places, meshes and edges, `viewer.apart` finds out with `explode.plan` how they come apart. `meshes.py` reads the formats without solids (STL, OBJ, PLY, 3MF, glTF) and splits a mesh into its bodies. Neither is used for a drawing |
 | `web/editor.py` | What the editor on the page asks for: a sheet as separate pieces, and the same after a change that is only tried |
 | `web/keys.py` | API keys of the person who runs the server |
 | `web/assistant.py` | The chat: runs Claude Code or Codex, one process for each message, reads what they report and keeps the conversation |
 | `web/tools.py` | The seven tools that they get there, as a server for the Model Context Protocol. What a proposed change may hold, and what it does in words |
 | `desktop.py`, `windows.py` | The application: the same server and page in a window of their own, see [`APP.md`](APP.md). What only Windows needs for that |
-| `web/static/` | The page. Plain JavaScript modules, three.js for the 3D view, no build step. `edit.js` is the editor, `review.js` the AI review, `rebuild.js` the rebuild test, `chat.js` the chat, `service.js` who does it, for all three |
+| `web/static/` | The page. Plain JavaScript modules, three.js for the 3D view, no build step. `edit.js` is the editor, `review.js` the AI review, `rebuild.js` the rebuild test, `chat.js` the chat, `service.js` who does it, for all three. `viewer3d.js` is the preview of a model, `bench.js` adds selecting, hiding and moving to it, and `cad.js` is the page of the CAD Viewer around it, see [`VIEWER.md`](VIEWER.md) |
 
 ## Things worth knowing
 
@@ -115,6 +116,9 @@ and the tests all call it.
 - **A program of somebody else.** `ai/programs.py` knows the command lines and the output of Claude Code and Codex. Both change often. `tests/fake_programs.py` plays them as they were at
   versions 2.1.353 and 0.167.1. When a new version stops working, compare it with this file first. Settings that switch tools off must be tried with the real program: an unknown
   setting of Codex is ignored without a word.
+- **A model that is only looked at** is a job like any other, with `view` in its `job.json`. Its file may have another format (`input.stl`), and `drawable` in `parts.json` says whether the set-up page may
+  open it. Bodies without a solid have `loose` in `model.json.gz` and are missing in `parts.json`, because the ids there have to be those of the drawing. Where its parts go when it is pulled apart
+  (`explode.json`) is worked out when the page asks for it, next to the queue of the drawings.
 - **The kernel can crash.** OCC can hang or end the process on bad geometry. `jobs.run_many` runs each call in a child process
   and returns a faceted fallback or an error. OCC's own parallel meshing deadlocks after a fork, so it stays off.
 - **Two ways to start a child.** Linux forks one for every call. Windows and macOS cannot do that, so there a few helper
@@ -141,6 +145,8 @@ not dimensioned twice, dimension it in a new `Dims._tslots`, and add a test with
 **A new geometric tolerance**: one line in `tolerances.GEOMETRIC` and its sign in `canvas._strokes`. The lists for the models follow.
 
 **Another AI service**: if it understands the format of OpenAI, one line in `providers.PROVIDERS`. Otherwise a subclass of `Client` with `_send` and `models`.
+
+**Another format for the CAD Viewer**: a function in `meshes.py` that returns `Mesh`es, or a reader of the kernel in `loader._document`, and the ending in `viewer.MESH` or `viewer.SOLID`. The page takes the list from there.
 
 **A new kind of mark**: a function in `marks.DRAW` and one in `marks.MOVE`, `put` it in `view.py`, say in `edit.MAY` what a person may do with it, and add a case to `tests/test_edit.py`.
 

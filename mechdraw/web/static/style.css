@@ -85,6 +85,7 @@ main { flex: 1; min-height: 0; position: relative; overflow: clip; }      /* a s
 #mine-list .open { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; width: 100%; padding: 8px 8px 10px; text-align: left; font: inherit; font-size: 13px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); cursor: pointer; }
 #mine-list .open:hover { border-color: var(--ink); box-shadow: var(--float); }
 #mine-list img, #mine-list .blank { display: block; width: 100%; aspect-ratio: 420 / 297; object-fit: contain; background: #fff; border: 1px solid var(--soft); margin-bottom: 7px; }
+#mine-list .blank.model { background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke='%230a62a3' stroke-width='1.1' stroke-linejoin='round'%3E%3Cpath d='M16 4 27 10v12l-11 6-11-6V10zM5 10l11 6 11-6M16 16v12'/%3E%3C/svg%3E") center / auto 56% no-repeat; }
 #mine-list b { color: var(--text); font-size: 14px; font-weight: 600; } #mine-list .open > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #mine-list .x { position: absolute; top: 14px; right: 14px; width: 28px; height: 28px; padding: 0; font-size: 18px; line-height: 1; color: var(--text2); background: var(--panel); border: 1px solid var(--line); cursor: pointer; opacity: 0; }
 #mine-list li:hover .x, #mine-list .x:focus-visible { opacity: 1; } #mine-list .x:hover { color: var(--bad); border-color: var(--bad-line); }
@@ -100,7 +101,11 @@ main { flex: 1; min-height: 0; position: relative; overflow: clip; }      /* a s
 .tblock b { font-weight: 400; font-size: clamp(14px, 1.6vw, 21px); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tblock .wide { grid-column: 1 / -1; }
 .tblock .go { background: var(--go); text-align: center; font-size: clamp(15px, 1.5vw, 19px); padding: 9px; }
-.paper:hover .go { background: var(--go2); }
+.paper:hover:not(:has(.cad:hover)) .go { background: var(--go2); }
+.tblock .cad { pointer-events: auto; display: flex; align-items: center; justify-content: center; gap: 11px; margin: 0; padding: 7px 9px; border: 0; border-top: 1px solid #10202f; background: #fbfdfe; color: #10202f; font: inherit; font-size: clamp(15px, 1.5vw, 19px); line-height: 1.2; text-align: left; cursor: pointer; transition: background .15s; }
+.tblock .cad svg { flex: none; width: 30px; fill: none; stroke: var(--ink); stroke-width: 1.7; stroke-linejoin: round; }
+.tblock .cad:hover, .tblock .cad.over { background: var(--raise); } .tblock .cad.over { box-shadow: inset 0 0 0 3px var(--mark); }
+.tblock .cad:focus-visible { outline-offset: -3px; }
 
 /* set up */
 #setup { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 392px; }
@@ -189,6 +194,31 @@ textarea { resize: vertical; }
 .go-bar { padding: 13px 20px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 14px; background: var(--bg2); }
 .go-bar .btn { font-size: 18px; padding: 10px 22px; }
 #estimate { color: var(--muted); font-size: 16px; }
+
+/* the CAD Viewer: a list of the parts, and the model */
+.steps.mode { font-weight: 400; color: var(--text); font-size: 18px; }
+#cad { display: grid; grid-template: minmax(0, 1fr) / 306px minmax(0, 1fr); }
+.tree { background: var(--panel); border-right: 1px solid var(--line); min-height: 0; display: flex; flex-direction: column; }
+.tree-head { flex: none; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
+.tree-head h2 { font-size: 22px; font-weight: 400; line-height: 1.2; overflow-wrap: anywhere; } .tree-head p { color: var(--muted); font-size: 14px; }
+.tree-head input { width: 100%; margin-top: 10px; background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 6px 9px; }
+.tree-head input:focus { border-color: var(--ink); outline: 0; }
+#cad-tree { flex: 1; min-height: 0; overflow: auto; padding: 6px 0; } #cad-tree ul { padding-left: 16px; } #cad-tree li { list-style: none; } #cad-tree > .hint { padding: 8px 16px; }
+.row { display: flex; align-items: center; padding-left: 6px; min-width: 0; } .row:hover { background: var(--hover); }
+.row button { background: none; border: 0; padding: 0; } .row button:focus-visible { outline-offset: -2px; }
+.row .twist { flex: none; width: 22px; height: 30px; color: var(--muted); } .row button.twist::before { content: "▸"; } .row button.twist[aria-expanded=true]::before { content: "▾"; }
+.row .name { flex: 1; min-width: 0; height: 30px; display: flex; align-items: center; gap: 8px; text-align: left; font-size: 14px; }
+.row .name i { flex: none; width: 11px; height: 11px; border-radius: 3px; box-shadow: inset 0 0 0 1px #10202f59; } .row .name b { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .name em { flex: none; font-style: normal; color: var(--muted); font-size: 13px; }
+.row .eye { flex: none; width: 36px; height: 30px; display: grid; place-content: center; color: var(--muted); opacity: .45; } .row:hover .eye, .row .eye:focus-visible, .row.off .eye, .row.partly .eye { opacity: 1; } .row .eye:hover { color: var(--text); }
+.row .eye svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.row.sel { background: #ee7a2b2b; } .row.some { background: #ee7a2b14; } .row.off .name { opacity: .45; }
+.tree-foot { flex: none; padding: 12px 16px 14px; border-top: 1px solid var(--line); background: var(--bg2); display: flex; flex-direction: column; gap: 7px; } .tree-foot h3 { font-size: 17px; font-weight: 400; overflow-wrap: anywhere; }
+#cad .cad-tools { top: 14px; bottom: auto; gap: 2px; padding: 4px 6px; z-index: 1; } #cad .cad-views { z-index: 1; } #cad .cad-views .explode { margin-left: 10px; }
+#cad .cad-tools button { display: flex; align-items: center; gap: 6px; } #cad .cad-tools button:disabled { opacity: .38; cursor: default; background: none; }
+#cad .cad-tools svg { width: 19px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#cad .cad-tools button[aria-pressed=true] { background: var(--raise); box-shadow: inset 0 -2px var(--mark); }
+#cad-wait { visibility: hidden; } .busy #cad-wait { visibility: visible; } .busy #stage-cad canvas, .busy #cad-tree { opacity: 0; } .busy .tree-foot { visibility: hidden; }
 
 /* working */
 #work { display: grid; place-content: center; padding: 24px; }
@@ -385,6 +415,8 @@ dialog.large .btn { display: block; margin: 12px 0 0 auto; }
   main { display: flex; flex-direction: column; }
   #upload { grid-template-columns: 1fr; align-content: start; }
   #setup, #sheets { display: block; height: auto; }
+  #cad { grid-template: 62vh auto / minmax(0, 1fr); height: auto; } #cad .stage3d { order: -1; height: 62vh; } .tree { border: 0; } #cad-tree { max-height: 50vh; }
+  #cad .cad-tools button span { display: none; }
   .print { bottom: 0; }
   .stage3d { height: 46vh; } .left { display: block; border: 0; }
   .table-wrap { max-height: 50vh; } #options { overflow: visible; }
@@ -399,6 +431,7 @@ dialog.large .btn { display: block; margin: 12px 0 0 auto; }
   .bar { height: auto; flex-wrap: wrap; padding: 10px 14px; gap: 8px 14px; } .btn { padding: 6px 9px; font-size: 14px; }
   .bar-actions { flex-wrap: wrap; gap: 6px; min-width: 0; }
   .bar-actions:has(.main) { flex: 1 1 100%; } .bar-actions:has(.main) .btn { flex: 1 1 auto; padding: 6px 7px; text-align: center; }
+  #cad .cad-views [data-side=back], #cad .cad-views [data-side=left], #cad .cad-views [data-side=bottom] { display: none; } #cad .cad-tools { bottom: auto; top: 6px; }
   .tblock { width: 56%; } .stack { width: 38%; left: 7%; } .tblock small { display: none; }
   #bulk { flex-wrap: wrap; } .tools { width: calc(100vw - 16px); flex-wrap: wrap; justify-content: center; bottom: 8px; } #files { flex: 1 0 100%; text-align: center; } .tools hr:last-of-type { display: none; } .tools3d { left: 10px; right: 10px; justify-content: space-between; gap: 8px; }
   .explode { gap: 6px; } input[type=range] { width: 76px; }

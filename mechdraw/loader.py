@@ -1,4 +1,4 @@
-"""Read a STEP assembly into unique parts, instances and a product tree."""
+"""Read a STEP assembly into unique parts, instances and a product tree. For the CAD Viewer also IGES and BREP, see viewer.py."""
 from __future__ import annotations
 
 import re
@@ -8,13 +8,15 @@ from pathlib import Path
 
 import numpy as np
 from OCP.Bnd import Bnd_Box
-from OCP.BRep import BRep_Tool
+from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepGProp import BRepGProp
+from OCP.BRepTools import BRepTools
 from OCP.gp import gp_Trsf
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
+from OCP.IGESCAFControl import IGESCAFControl_Reader
 from OCP.Quantity import Quantity_Color, Quantity_TOC_sRGB
 from OCP.STEPCAFControl import STEPCAFControl_Reader
 from OCP.TCollection import TCollection_ExtendedString
@@ -24,7 +26,7 @@ from OCP.TDocStd import TDocStd_Document
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
-from OCP.TopoDS import TopoDS
+from OCP.TopoDS import TopoDS, TopoDS_Shape
 from OCP.XCAFDoc import (XCAFDoc_ColorCurv, XCAFDoc_ColorGen, XCAFDoc_ColorSurf,
                          XCAFDoc_DocumentTool, XCAFDoc_ShapeTool)
 
@@ -250,17 +252,38 @@ def _color(ctool, *labels_or_shapes):
 
 
 # --------------------------------------------------------------------- main
-def load_step(path: str, name: str = "") -> Assembly:
+def _document(path):
+    """The file as a document of the kernel: shapes with names, colours and a product tree. What kind of file it is, its ending says."""
     doc = TDocStd_Document(TCollection_ExtendedString("mechdraw"))
-    rd = STEPCAFControl_Reader()
+    ending = Path(path).suffix.lower()
+    if ending in (".brep", ".brp"):
+        shape = TopoDS_Shape()
+        try:
+            ok = BRepTools.Read_s(shape, str(path), BRep_Builder()) and not shape.IsNull()
+        except Exception:                                    # OCC raises on corrupt data
+            ok = False
+        if not ok:
+            raise LoadError("The BREP file could not be read. It may be damaged.")
+        XCAFDoc_DocumentTool.ShapeTool_s(doc.Main()).AddShape(shape, True)
+        return doc
+    iges = ending in (".igs", ".iges")
+    rd = IGESCAFControl_Reader() if iges else STEPCAFControl_Reader()
     rd.SetNameMode(True)
     rd.SetColorMode(True)
+    kind = "IGES" if iges else "STEP"
     try:
         ok = rd.ReadFile(str(path)) == IFSelect_RetDone and rd.Transfer(doc)
     except Exception as e:                                   # OCC raises on corrupt data
-        raise LoadError(f"The STEP file could not be read: {e}") from e
+        raise LoadError(f"The {kind} file could not be read: {e}") from e
     if not ok:
-        raise LoadError("The STEP file could not be read. Re-export it as AP214 or AP242 and try again.")
+        raise LoadError("The IGES file could not be read. Re-export it and try again." if iges else
+                        "The STEP file could not be read. Re-export it as AP214 or AP242 and try again.")
+    return doc
+
+
+def load_step(path: str, name: str = "", loose: list | None = None) -> Assembly:
+    """loose: bodies without a solid are put into this list, as (name, shape, transformation, path, colour), and are then no error. No drawing can be made of them."""
+    doc = _document(path)
     st = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
     ct = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())
     roots = TDF_LabelSequence()
@@ -293,6 +316,8 @@ def load_step(path: str, name: str = "") -> Assembly:
             return
         solids = list(explore(sh, TopAbs_SOLID))
         if not solids:                      # wire/surface-only bodies are not parts
+            if loose is not None and next(explore(sh, TopAbs_FACE), None) is not None:
+                loose.append((clean_name(nm), sh, trsf, path, color))
             return
         if color is None:
             for f in explore(sh, TopAbs_FACE):
@@ -303,7 +328,7 @@ def load_step(path: str, name: str = "") -> Assembly:
     for i in range(1, roots.Length() + 1):
         lab = roots.Value(i)
         walk(lab, XCAFDoc_ShapeTool.GetLocation_s(lab).Transformation(), (), None)
-    if not leaves:
+    if not leaves and not loose:
         raise LoadError("No solid bodies were found. The file may hold only surfaces or a mesh; export solids.")
 
     # One label holding many solids: a multibody export. Treat each solid as a part.

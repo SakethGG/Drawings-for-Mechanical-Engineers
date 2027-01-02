@@ -4,6 +4,7 @@ import { createRebuild } from './rebuild.js';
 import { WORK, createChat } from './chat.js';
 import { LOCAL, count, createService, json } from './service.js';
 import { createEditor } from './edit.js';
+import { createCad } from './cad.js';
 const $ = s => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
   const n = document.createElement(tag);
@@ -17,7 +18,7 @@ const el = (tag, props = {}, ...kids) => {
   n.append(...kids.filter(k => k != null && k !== false && k !== ''));
   return n;
 };
-const S = { meta: null, job: null, opts: {}, parts: {}, viewer: null, page: 0, touched: new Set(), tab: 'checks' };
+const S = { meta: null, job: null, look: false, opts: {}, parts: {}, viewer: null, page: 0, touched: new Set(), tab: 'checks' };
 const KEEP = ['company', 'drawn_by', 'checked_by', 'approved_by', 'standard', 'projection', 'units', 'sheet'];      // remembered between visits
 
 // ------------------------------------------------------------------ server
@@ -44,6 +45,8 @@ function show(name) {
     li.classList.toggle('on', i === step); li.classList.toggle('past', i < step);
     if (i === step) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
   });
+  const looks = name === 'cad' || name === 'work' && S.look;             // the steps are those of a drawing
+  $('.steps:not(.mode)').hidden = looks; $('#mode').hidden = !looks;
   bar(name);
   if (name === 'upload') mine();
 }
@@ -52,9 +55,10 @@ async function mine(all = false) {
   let list = [];
   try { list = await api('jobs', { headers: LOCAL }); } catch { /* not for this computer */ }
   const day = t => { const d = new Date(t * 1000), now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) }); };
-  const says = j => BUSY[j.state] ? BUSY[j.state] : j.sheets ? count(j.sheets, 'sheet') : j.state === 'failed' ? 'Could not be drawn' : 'Not drawn yet';
+  const looked = j => j.view && !j.sheets && j.state !== 'drawing';
+  const says = j => BUSY[j.state] ? BUSY[j.state] : j.sheets ? count(j.sheets, 'sheet') : j.state === 'failed' ? `Could not be ${j.view ? 'opened' : 'drawn'}` : j.view ? 'CAD Viewer' : 'Not drawn yet';
   const gone = guard(async j => {
-    if (!confirm(`Delete "${j.name}" with all its drawings? This cannot be undone.`)) return;
+    if (!confirm(`Delete "${j.name}"${looked(j) ? '' : ' with all its drawings'}? This cannot be undone.`)) return;
     await api('jobs/' + j.id, { method: 'DELETE' });
     if (S.job?.id === j.id) { S.job = null; history.replaceState(null, '', ' '); }
     await mine(all);
@@ -63,25 +67,27 @@ async function mine(all = false) {
   $('#mine-hint').textContent = S.meta?.keep_hours ? `Deleted ${count(Math.round(S.meta.keep_hours / 24), 'day')} after the last change` : '';
   $('#mine-all').hidden = all || list.length <= 8;
   $('#mine-list').replaceChildren(...list.slice(0, all ? undefined : 8).map(j => el('li', {},
-    el('button', { class: 'open', type: 'button', onclick: guard(() => begin({ id: j.id })) },
-      j.picture ? el('img', { src: `api/jobs/${j.id}/files/${j.picture.split('/').map(encodeURIComponent).join('/')}?v=${Math.round(j.changed)}`, alt: '', loading: 'lazy' }) : el('span', { class: 'blank', 'aria-hidden': 'true' }),
+    el('button', { class: 'open', type: 'button', onclick: guard(() => begin({ id: j.id }, looked(j))) },
+      j.picture ? el('img', { src: `api/jobs/${j.id}/files/${j.picture.split('/').map(encodeURIComponent).join('/')}?v=${Math.round(j.changed)}`, alt: '', loading: 'lazy' }) : el('span', { class: 'blank' + (looked(j) ? ' model' : ''), 'aria-hidden': 'true' }),
       el('b', {}, j.name), el('span', {}, `${says(j)}, ${day(j.changed)}`)),
     el('button', { class: 'x', type: 'button', title: 'Delete', 'aria-label': `Delete ${j.name}`, onclick: () => gone(j) }, '×'))));
 }
 function bar(name = [...document.querySelectorAll('.screen')].find(s => !s.hidden)?.id) {
   if (S.meta?.app && S.told !== Edit.unsaved) { S.told = Edit.unsaved; api('window', { ...json({ state: { unsaved: S.told } }, LOCAL), method: 'PUT' }).catch(() => {}); }
   $('#bar-actions').replaceChildren(...{
-    setup: () => [el('button', { class: 'btn quiet', onclick: home }, 'New file'), S.job.result && el('button', { class: 'btn quiet', onclick: () => openSheets() }, 'Back to drawings')].filter(Boolean),
+    cad: () => [el('button', { class: 'btn quiet', onclick: () => $('#cad-file').click() }, 'Open another file'),
+      S.job.model.drawable !== false && el('button', { class: 'btn main', onclick: toDrawings }, S.job.result ? 'Back to drawings' : 'Make drawings')].filter(Boolean),
+    setup: () => [el('button', { class: 'btn quiet', onclick: home }, 'New file'), el('button', { class: 'btn quiet', onclick: toViewer }, 'CAD Viewer'), S.job.result && el('button', { class: 'btn quiet', onclick: () => openSheets() }, 'Back to drawings')].filter(Boolean),
     sheets: () => {
       if (Edit.on) return Edit.actions();
       const r = S.job.result;
-      return [el('button', { class: 'btn quiet', onclick: () => openSetup() }, 'Change options'), el('button', { class: 'btn', onclick: Edit.enter }, 'Edit drawings'),
+      return [el('button', { class: 'btn quiet', onclick: toViewer }, 'CAD Viewer'), el('button', { class: 'btn quiet', onclick: () => openSetup() }, 'Change options'), el('button', { class: 'btn', onclick: Edit.enter }, 'Edit drawings'),
         el('a', { class: 'btn quiet', href: file(r.zip, true) }, 'Everything (ZIP)'),
         el('a', { class: 'btn main', href: file(r.set_pdf, true) }, 'Download set (PDF)')];
     },
   }[name]?.() || []);
 }
-function home() { if (!Edit.leave()) return; location.hash = ''; S.job = null; S.page = 0; S.parts = {}; $('#file').value = ''; show('upload'); }
+function home() { if (!Edit.leave()) return; location.hash = ''; S.job = null; S.look = false; S.page = 0; S.parts = {}; $('#file').value = ''; show('upload'); }
 const file = (path, dl) => `api/jobs/${S.job.id}/files/${path.split('/').map(encodeURIComponent).join('/')}?v=${Math.round((S.job.result?.stamp || 0))}${dl ? '&download=true' : ''}`;
 
 const BUSY = { queued: 'In the queue', reading: 'Reading the assembly', drawing: 'Drawing the set', reviewing: 'The AI model is reviewing the set', redrawing: 'Drawing this sheet again',
@@ -95,9 +101,11 @@ async function follow() {
   if (S.job?.id !== id) return;
   const before = S.job.state;
   S.job = j;
+  S.look ||= j.model?.drawable === false;                            // nothing else can be done with it
+  if (S.look && j.model) { show('cad'); return Cad.show(); }         // also while it is being drawn
   if (BUSY[j.state]) {
     show('work');
-    $('#work-title').textContent = j.state === 'drawing' && !j.model ? BUSY.reading : BUSY[j.state];
+    $('#work-title').textContent = S.look ? 'Opening the model' : j.state === 'drawing' && !j.model ? BUSY.reading : BUSY[j.state];
     $('#work-msg').textContent = j.message || '';
     $('#rule-fill').style.width = `${Math.round(j.progress * 100)}%`;
     $('#rule').setAttribute('aria-valuenow', Math.round(j.progress * 100));
@@ -114,17 +122,23 @@ async function follow() {
   }
   else { if (j.error) toast(j.error); openSetup(); }
 }
-async function begin(job) { S.job = job; S.parts = {}; location.hash = 'job=' + job.id; await follow(); }
+/** look: only to look at it, in the CAD Viewer. */
+async function begin(job, look = false) { S.job = job; S.look = look; S.parts = {}; location.hash = (look ? 'view=' : 'job=') + job.id; await follow(); }
+const turnTo = look => guard(async () => { if (!Edit.leave()) return; S.look = look; location.hash = (look ? 'view=' : 'job=') + S.job.id; await follow(); });
+const toViewer = turnTo(true), toDrawings = turnTo(false);
 
-const upload = guard(async f => {
-  if (!/\.(step|stp)$/i.test(f.name)) throw new Error('Only STEP files (.step, .stp) can be read. In your CAD program, export the assembly as STEP AP214 or AP242.');
+const upload = guard(async (f, look = false) => {
+  const ending = (/\.[^.]+$/.exec(f.name)?.[0] || '').toLowerCase(), step = ['.step', '.stp'].includes(ending);
+  if (!look && !step && S.meta.viewer.includes(ending)) { look = true; toast('Drawings can only be made from a STEP file. This one opens in the CAD Viewer.'); }
+  if (!look && !step) throw new Error('Only STEP files (.step, .stp) can be read. In your CAD program, export the assembly as STEP AP214 or AP242.');
   if (f.size > S.meta.max_mb * 1048576) throw new Error(`This file is ${Math.round(f.size / 1048576)} MB. The limit is ${S.meta.max_mb} MB.`);
   const form = new FormData();
   form.append('file', f);
+  if (look) form.append('view', 'true');
   $('#drop-title').textContent = 'UPLOADING ' + f.name.toUpperCase().slice(0, 34);
   $('#drop').classList.add('busy');
-  try { await begin(await api('jobs', { method: 'POST', body: form })); }
-  finally { $('#drop').classList.remove('busy'); $('#drop-title').textContent = 'DROP A STEP FILE HERE'; $('#file').value = ''; }
+  try { await begin(await api('jobs', { method: 'POST', body: form }), look); }
+  finally { $('#drop').classList.remove('busy'); $('#drop-title').textContent = 'DROP A STEP FILE HERE'; $('#file').value = $('#cad-file').value = ''; }
 });
 
 // ------------------------------------------------------------------ set up
@@ -286,10 +300,16 @@ const openSetup = guard(async () => {
       const { Viewer } = await import('./viewer3d.js');
       S.viewer ??= new Viewer($('#stage3d'), id => pick(id));
       const data = await api(`jobs/${j.id}/model`);
-      if (S.job?.id === j.id) { $('#explode').value = 0; S.viewer.load(data); S.viewer.explode(0); S.viewer.highlight(null); }
+      if (S.job?.id === j.id) { $('#explode').value = 0; S.viewer.load(solids(data)); S.viewer.explode(0); S.viewer.highlight(null); }
     } catch (e) { console.warn(e); $('#nogl').hidden = false; }
   }
 });
+
+/** Surfaces without a solid are only for the CAD Viewer, because no drawing shows them. */
+function solids(data) {
+  const open = new Set(data.parts.filter(p => p.loose).map(p => p.id));
+  return { ...data, parts: data.parts.filter(p => !open.has(p.id)), instances: data.instances.filter(i => !open.has(i.part)) };
+}
 
 const generate = guard(async () => {
   const parts = Object.fromEntries(Object.entries(S.parts).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).filter(([, q]) => q !== '' && q != null))]).filter(([, v]) => Object.keys(v).length));
@@ -310,6 +330,7 @@ const Chat = createChat({ S, el, api, guard, follow, service: Service, setBadge:
   const id = S.job.id, j = await api('jobs/' + id);                       // it may have filed suggestions
   if (S.job?.id === id && S.job.state === 'done' && j.state === 'done') { S.job.review = j.review; Review.news(); }
 }) });
+const Cad = createCad({ S, el, api, guard });
 const TABS = ['checks', 'rebuild', 'review', 'chat'];
 function tab(name) {
   S.tab = name;
@@ -406,9 +427,18 @@ function wire() {
   addEventListener('click', e => { const a = e.target.closest?.('a[href*="download=true"]'); if (a && S.meta?.app) { e.preventDefault(); saveAs(a); } });
   const drop = $('#drop');
   $('#file').addEventListener('change', e => e.target.files[0] && upload(e.target.files[0]));
-  for (const t of ['dragenter', 'dragover']) addEventListener(t, e => { e.preventDefault(); if (!$('#upload').hidden) drop.classList.add('over'); });
-  addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
-  addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer?.files[0]; if (f && !$('#upload').hidden) upload(f); });
+  const look = $('#cad-pick'), file = $('#cad-file'), over = e => !!e.target.closest?.('#cad-pick');
+  look.addEventListener('click', e => { e.preventDefault(); file.click(); });
+  file.addEventListener('change', () => file.files[0] && upload(file.files[0], true));
+  for (const t of ['dragenter', 'dragover']) addEventListener(t, e => { e.preventDefault(); if (!$('#upload').hidden) { drop.classList.toggle('over', !over(e)); look.classList.toggle('over', over(e)); } });
+  addEventListener('dragleave', e => { if (!e.relatedTarget) for (const b of [drop, look]) b.classList.remove('over'); });
+  addEventListener('drop', e => {
+    e.preventDefault();
+    for (const b of [drop, look]) b.classList.remove('over');
+    const f = e.dataTransfer?.files[0];
+    if (f && (!$('#upload').hidden || !$('#cad').hidden)) upload(f, over(e) || !$('#cad').hidden);
+  });
+  Cad.wire();
   $('#home').addEventListener('click', e => { e.preventDefault(); home(); });
   $('#options').addEventListener('submit', e => { e.preventDefault(); generate(); });
   $('#cancel').addEventListener('click', guard(async () => { S.job = await api(`jobs/${S.job.id}/cancel`, { method: 'POST' }); await follow(); }));
@@ -461,17 +491,21 @@ function wire() {
   }, 4000);
 }
 const route = guard(async () => {
-  const id = /job=([\w-]{16})/.exec(location.hash)?.[1];
+  const [, kind, id] = /(job|view)=([\w-]{16})/.exec(location.hash) || [], look = kind === 'view';
   if (!id) return show('upload');
-  if (S.job?.id === id) return;
-  if (!Edit.leave()) { location.hash = 'job=' + S.job.id; return; }
-  S.job = { id }; await follow();
+  if (S.job?.id === id && S.look === look) return;
+  if (!Edit.leave()) { location.hash = (S.look ? 'view=' : 'job=') + S.job.id; return; }
+  S.look = look;
+  if (S.job?.id !== id) S.job = { id };
+  await follow();
 });
 
 (async () => {
   wire();
   try { S.meta = await api('meta'); } catch { show('upload'); return toast('The Mechdraw server does not answer. Start it with: python -m mechdraw serve'); }
   $('#limit').textContent = `${S.meta.max_mb} MB`;
+  $('#cad-file').accept = S.meta.viewer.join();
+  $('#cad-pick').title = `Opens ${S.meta.viewer.join(', ')}`;
   $('#agent').hidden = !S.meta.at_home;
   $('#materials').replaceChildren(...S.meta.materials.map(m => el('option', { value: m })));
   $('#examples').replaceChildren(...S.meta.examples.map(x => el('button', { class: 'link', onclick: guard(async () => { const f = new FormData(); f.append('example', x.id); await begin(await api('jobs', { method: 'POST', body: f })); }) }, `Try the ${x.name.toLowerCase()}`)));

@@ -173,3 +173,51 @@ def test_a_sheet_is_changed_on_the_page(web, job):
     assert not web.get(base).json()["editable"]
     r = web.get(f"{base}/sheets/{page}")
     assert r.status_code == 422 and "Draw it again" in r.json()["detail"]
+
+
+# ------------------------------------------------------------- the CAD Viewer
+def test_a_model_is_only_looked_at(web, tmp_path):
+    from test_viewer import SIDES, block, stl
+    data = stl(tmp_path / "x.stl", (block(10), SIDES), (block(3, (0, 0, 10)), SIDES)).read_bytes()
+    assert web.post("/api/jobs", files={"file": ("Clamp.STL", data)}).status_code == 415                                  # a drawing needs a STEP file
+    r = web.post("/api/jobs", data={"view": "true"}, files={"file": ("Clamp.STL", data)})
+    assert r.status_code == 201 and r.json()["view"]
+    j = wait(web, r.json()["id"], "ready")
+    base = f"/api/jobs/{j['id']}"
+    assert j["model"]["unique"] == 2 and j["model"]["drawable"] is False
+    m = web.get(f"{base}/model").json()
+    assert m["unit"] == "" and [p["name"] for p in m["parts"]] == ["BODY 1", "BODY 2"] and all(p["v"] and p["t"] and p["e"] for p in m["parts"])
+    off = web.get(f"{base}/apart").json()["offsets"]
+    assert off[0] == [0, 0, 0] and any(off[1]) and web.get(f"{base}/apart").json()["offsets"] == off
+    no = web.post(f"{base}/draw", json={})
+    assert no.status_code == 409 and "STEP" in no.json()["detail"] and web.get(base).json()["state"] == "ready"
+
+
+def test_a_model_opens_while_a_set_is_drawn(web, monkeypatch):
+    import asyncio
+    import mechdraw.web.app as app
+    monkeypatch.setattr(app, "SLOTS", asyncio.Semaphore(0))                   # somebody draws, and it takes forever
+    wait(web, web.post("/api/jobs", data={"example": "bracket_vise", "view": "true"}).json()["id"], "ready", limit=60)
+
+
+def test_a_step_file_from_the_viewer_can_be_drawn(web):
+    jid = web.post("/api/jobs", data={"example": "bracket_vise", "view": "true"}).json()["id"]
+    j = wait(web, jid, "ready")
+    assert j["view"] and j["model"]["drawable"] and len(web.get(f"/api/jobs/{jid}/apart").json()["offsets"]) == j["model"]["instances"]
+    assert web.post(f"/api/jobs/{jid}/draw", json={"assembly_sheet": False, "exploded_sheet": False, "sheet": "A4", "formats": ["pdf"]}).status_code == 202
+    assert wait(web, jid, "done")["result"]["sheets"]
+
+
+@pytest.mark.parametrize("name,says", [("gear.SLDPRT", "SolidWorks"), ("notes.txt", "STEP, IGES"), ("none", "STEP, IGES")])
+def test_what_the_viewer_cannot_open(web, name, says):
+    r = web.post("/api/jobs", data={"view": "true"}, files={"file": (name, b"x")})
+    assert r.status_code == 415 and says in r.json()["detail"]
+
+
+def test_a_damaged_model_fails_politely(web):
+    jid = web.post("/api/jobs", data={"view": "true"}, files={"file": ("x.glb", b"glTF no")}).json()["id"]
+    end = time.time() + 60
+    while (j := web.get(f"/api/jobs/{jid}").json())["state"] != "failed":
+        assert time.time() < end
+        time.sleep(0.15)
+    assert "Traceback" not in j["error"] and "GLB" in j["error"] and web.get(f"/api/jobs/{jid}/apart").status_code == 404

@@ -98,6 +98,7 @@ These are environment variables.
 | `MECHDRAW_WORK` | the repository | The folder in which the commands for a terminal start an AI tool, see [`AI_REVIEW.md`](AI_REVIEW.md) |
 | `MECHDRAW_JOBS` | `1` | Jobs that run at the same time. Each one already uses several cores |
 | `MECHDRAW_READ_SECONDS` | `600` | Time limit for reading a file |
+| `MECHDRAW_APART_SECONDS` | `120` | Time limit for finding out how a model in the CAD Viewer comes apart. After that its parts move straight away from the middle |
 | `MECHDRAW_DRAW_SECONDS` | `3600` | Time limit for drawing a set |
 | `MECHDRAW_REVIEW_SECONDS` | `7200` | Time limit for an AI review or a rebuild test |
 | `MECHDRAW_CHAT_SECONDS` | `1800` | Time limit for one answer in the chat |
