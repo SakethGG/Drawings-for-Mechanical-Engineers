@@ -1,6 +1,7 @@
 """The web interface, driven the way the browser drives it."""
 import importlib
 import io
+import re
 import time
 import zipfile
 
@@ -221,3 +222,10 @@ def test_a_damaged_model_fails_politely(web):
         assert time.time() < end
         time.sleep(0.15)
     assert "Traceback" not in j["error"] and "GLB" in j["error"] and web.get(f"/api/jobs/{jid}/apart").status_code == 404
+
+
+def test_nothing_lies_over_the_button_of_the_viewer():
+    """The frames of the sheet on the start page cover all of it. One of them took the clicks and drops that were for the CAD Viewer."""
+    css = (ROOT / "mechdraw" / "web" / "static" / "style.css").read_text(encoding="utf-8")
+    frames = re.findall(r"^\.paper::(before|after) \{([^}]*)\}", css, re.M)
+    assert [f for f, _ in frames] == ["before", "after"] and all("pointer-events: none" in rule for _, rule in frames)
